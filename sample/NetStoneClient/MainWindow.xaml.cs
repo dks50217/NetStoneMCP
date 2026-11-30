@@ -24,7 +24,7 @@ namespace NetStoneClient
     public partial class MainWindow : Window
     {
         private string _apiKey = "";
-        private string _model = Environment.GetEnvironmentVariable("OPENAI_MODEL") ?? "gpt-5.6-sol";
+        private string _model = Environment.GetEnvironmentVariable("OPENAI_MODEL") ?? "gpt-6.2-sol";
         private IChatClient? _chatClient;
         private List<Microsoft.Extensions.AI.ChatMessage> _messages = new List<Microsoft.Extensions.AI.ChatMessage>();
         private IList<McpClientTool>? _tools;
@@ -74,7 +74,9 @@ namespace NetStoneClient
                 return;
             }
 
-            _chatClient = new OpenAIClient(_apiKey).GetChatClient(_model).AsIChatClient()
+            // ponytail: Responses API — gpt-5.6-sol+ rejects function tools + reasoning on /v1/chat/completions
+#pragma warning disable OPENAI001
+            _chatClient = new OpenAIClient(_apiKey).GetOpenAIResponseClient(_model).AsIChatClient()
                                 .AsBuilder().UseFunctionInvocation().Build();
 
             _messages.Add(new(ChatRole.System, "請使用繁體中文回答所有問題。"));
