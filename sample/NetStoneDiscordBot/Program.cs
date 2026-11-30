@@ -15,7 +15,7 @@ using System.Threading;
 
 string apiKey = "";
 string botKey = "";
-string model = Environment.GetEnvironmentVariable("OPENAI_MODEL") ?? "gpt-5.6-sol";
+string model = Environment.GetEnvironmentVariable("OPENAI_MODEL") ?? "gpt-6.2-sol";
 
 IChatClient chatClient;
 // 每個頻道各自一份對話記憶（避免跨頻道串話），存取前先鎖住該份的 Lock
@@ -80,7 +80,9 @@ tools = await mcpClient.ListToolsAsync();
 apiKey = Environment.GetEnvironmentVariable("OPENAI_API_KEY") ?? string.Empty;
 botKey = Environment.GetEnvironmentVariable("DISCORD_BOT_KEY") ?? string.Empty;
 
-chatClient = new OpenAIClient(apiKey).GetChatClient(model).AsIChatClient()
+// ponytail: Responses API — gpt-5.6-sol+ rejects function tools + reasoning on /v1/chat/completions
+#pragma warning disable OPENAI001
+chatClient = new OpenAIClient(apiKey).GetOpenAIResponseClient(model).AsIChatClient()
                     .AsBuilder().UseFunctionInvocation().Build();
 
 var client = new DiscordSocketClient(new DiscordSocketConfig
