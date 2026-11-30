@@ -1,9 +1,9 @@
 # NetStone.MCP
 
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/dks50217/NetStoneMCP)
-[![.NET 8](https://img.shields.io/badge/.NET-8.0-512BD4?logo=dotnet)](https://dotnet.microsoft.com/)
+[![.NET 10](https://img.shields.io/badge/.NET-10.0-512BD4?logo=dotnet)](https://dotnet.microsoft.com/)
 
-A [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server for Final Fantasy XIV, built with .NET 8.
+A [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server for Final Fantasy XIV, built with .NET 10.
 
 NetStone.MCP connects LLM clients (Claude Desktop, Cursor, ChatGPT, custom Discord bots, and autonomous agents) directly to FFXIV game data, including official Lodestone character and FC data, PaissaDB real-time housing availability, FFXIV Collect items & mounts, XIVAPI v2 recipes, and Chinese community lore/wiki databases.
 
@@ -165,7 +165,7 @@ Switch character personas at any time in chat. Personas are defined as Markdown 
 | `!skill off` / `default` | 預設模式 | 客觀中立的專業 FFXIV 知識庫助理。 |
 
 ### 2. WPF Desktop Client (`sample/NetStoneClient`)
-A desktop chat application built with WPF, integrating OpenAI chat completions with NetStoneMCP tool invocation.
+A desktop chat application built with WPF, integrating the OpenAI Responses API with NetStoneMCP tool invocation.
 
 ---
 
@@ -176,7 +176,7 @@ A desktop chat application built with WPF, integrating OpenAI chat completions w
 | `TransportType` / `TRANSPORT_TYPE` | `Stdio` | MCP transport mode: `Stdio` (standard I/O) or `SSE` (HTTP Server-Sent Events). |
 | `NETSTONE_SSE_URL` | `http://localhost:5000/sse` | Endpoint used by clients/bots when running in SSE mode. |
 | `OPENAI_API_KEY` | *(None)* | OpenAI API Key (required for Discord Bot and WPF Client). |
-| `OPENAI_MODEL` | `gpt-5.1` | LLM model used by sample clients. |
+| `OPENAI_MODEL` | `gpt-6.2-sol` | LLM model used by sample clients. |
 | `DISCORD_BOT_KEY` | *(None)* | Discord Bot Token (required for Discord Bot). |
 
 ---

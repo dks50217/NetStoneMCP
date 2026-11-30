@@ -26,7 +26,7 @@ dotnet run --project sample/NetStoneClient/NetStoneClient.csproj
 
 ## Architecture
 
-This is a .NET 8 MCP (Model Context Protocol) server that exposes FFXIV Lodestone data as LLM-callable tools. The solution file is at `src/NetStoneMCP.sln`.
+This is a .NET 10 MCP (Model Context Protocol) server that exposes FFXIV Lodestone data as LLM-callable tools. The solution file is at `src/NetStoneMCP.sln`.
 
 ### Transport
 
