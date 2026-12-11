@@ -7,8 +7,11 @@ services:
     container_name: netstone-mcp-discord
     restart: unless-stopped
     ports:
-      - "5000:5000"
+      # Only the API-key protected port is published; 5000 stays inside the container for the Discord bot.
+      - "5001:5001"
     environment:
+      - MCP_EXTERNAL_PORT=5001
+      - MCP_API_KEY=${MCP_API_KEY}
       - DOTNET_ENVIRONMENT=Production
       - OPENAI_API_KEY=${OPENAI_API_KEY}
       - DISCORD_BOT_KEY=${DISCORD_BOT_KEY}

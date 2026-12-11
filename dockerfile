@@ -25,7 +25,11 @@ ENV ASPNETCORE_URLS=http://0.0.0.0:5000
 ENV TransportType=SSE
 ENV TRANSPORT_TYPE=SSE
 ENV NETSTONE_SSE_URL=http://localhost:5000/sse
+# Port 5000: internal, unauthenticated, bound to loopback so only processes in this container
+#            (the Discord bot) can reach it - not other containers on the Docker network.
+# Port 5001: external, requires MCP_API_KEY (Meta Muse / Claude custom connectors).
+ENV MCP_EXTERNAL_PORT=5001
 
-EXPOSE 5000
+EXPOSE 5001
 
-CMD ["sh", "-c", "dotnet ./NetStoneMCP/NetStoneMCP.dll --urls http://0.0.0.0:5000 & sleep 2 && dotnet ./NetStoneDiscordBot/NetStoneDiscordBot.dll & wait"]
+CMD ["sh", "-c", "dotnet ./NetStoneMCP/NetStoneMCP.dll --urls 'http://127.0.0.1:5000;http://0.0.0.0:5001' & sleep 2 && dotnet ./NetStoneDiscordBot/NetStoneDiscordBot.dll & wait"]
