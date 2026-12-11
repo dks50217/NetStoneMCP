@@ -20,7 +20,7 @@ public class ExternalApiKeyMiddlewareTests
         var middleware = new ExternalApiKeyMiddleware(
             _ => { called = true; return Task.CompletedTask; },
             ExternalPort,
-            apiKey,
+            new ApiKeyStore(apiKey, null),
             NullLogger<ExternalApiKeyMiddleware>.Instance);
         return (middleware, () => called);
     }
@@ -79,6 +79,7 @@ public class ExternalApiKeyMiddlewareTests
         await middleware.InvokeAsync(context);
 
         Assert.That(nextCalled(), Is.True);
+        Assert.That(context.Items[ExternalApiKeyMiddleware.KeyNameItem], Is.EqualTo(ApiKeyStore.OwnerName));
     }
 
     [Test]
@@ -98,7 +99,7 @@ public class ExternalApiKeyMiddlewareTests
         // Mirrors Program.cs registration when MCP_API_KEY is unset.
         var services = new ServiceCollection().AddLogging().BuildServiceProvider();
         var app = new ApplicationBuilder(services);
-        app.UseMiddleware<ExternalApiKeyMiddleware>(ExternalPort, string.Empty);
+        app.UseMiddleware<ExternalApiKeyMiddleware>(ExternalPort, new ApiKeyStore(string.Empty, null));
         app.Run(_ => Task.CompletedTask);
         var pipeline = app.Build();
 
