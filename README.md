@@ -7,7 +7,18 @@ A .NET 10 [MCP](https://modelcontextprotocol.io/) server for Final Fantasy XIV. 
 
 Data from [NetStone](https://github.com/xivapi/NetStone) (Lodestone), [PaissaDB](https://github.com/zhudotexe/FFXIV_PaissaHouse), [FFXIV Collect](https://ffxivcollect.com/), [XIVAPI v2](https://xivapi.com/), [Lodestone News](https://lodestonenews.com/), [Thaliak](https://thaliak.xiv.dev/) and the Square Enix Store.
 
-## Quickstart
+## Use the hosted server
+
+A hosted instance is available for Claude, Claude Duet, Meta Muse and other MCP clients. Access is by request: send the maintainer a direct message to get the connector URL and your login or key.
+
+> This is a lightweight, self-hosted hobby project. It runs on a home server and is provided as-is, with no uptime guarantee; access may be revoked at any time. Each user is limited to 60 requests per minute.
+
+<p align="center">
+  <img src="./docs/sample7.png" alt="Claude Duet checking FFXIV housing availability via the NetStone connector" height="640"/>
+  <img src="./docs/sample8.png" alt="Meta Muse checking FFXIV housing availability via the NetStone connector" height="640"/>
+</p>
+
+## Run it yourself
 
 **Claude Desktop (Stdio)** — `claude_desktop_config.json`:
 
@@ -35,27 +46,7 @@ cp .env.example .env   # fill in OPENAI_API_KEY, DISCORD_BOT_KEY, MCP_API_KEY
 docker compose up -d --build
 ```
 
-### Remote connectors (Claude custom connector / Claude Duet / Meta Muse)
-
-> NetStone.MCP is a lightweight, self-hosted hobby project. The public endpoint runs on a home server and is provided as-is, with no uptime guarantee; access keys may be revoked at any time.
-
-Set `MCP_EXTERNAL_PORT` plus `MCP_API_KEY` and/or `MCP_API_KEYS_FILE`: requests on that port must send `Authorization: Bearer <key>` (or `X-API-Key: <key>`) and are rate limited per key. Other ports stay unauthenticated, for internal use only. Expose only the external port, e.g. through a Cloudflare Tunnel, and use `https://<your-host>/sse` as the connector URL.
-
-To give each person their own key, point `MCP_API_KEYS_FILE` at a JSON file. Changes apply without a restart; set `"enabled": false` to revoke a key:
-
-```json
-[
-  { "name": "alice", "key": "<random key>", "enabled": true },
-  { "name": "bob", "key": "<random key>", "enabled": false }
-]
-```
-
-Generate a key with `openssl rand -hex 32`. Each request is logged with the key's name (never the key itself).
-
-<p align="center">
-  <img src="./docs/sample7.png" alt="Claude Duet checking FFXIV housing availability via the NetStone connector" height="640"/>
-  <img src="./docs/sample8.png" alt="Meta Muse checking FFXIV housing availability via the NetStone connector" height="640"/>
-</p>
+**Remote access**: set `MCP_EXTERNAL_PORT` to open a public port where every request needs an API key or a Cloudflare Access (OAuth) login, rate limited per user. See [docs/remote-access.md](./docs/remote-access.md).
 
 ## Tools
 
@@ -72,10 +63,12 @@ Generate a key with `openssl rand -hex 32`. Each request is logged with the key'
 | Variable | Default | Description |
 |---|---|---|
 | `TransportType` / `TRANSPORT_TYPE` | `Stdio` | `Stdio` or `SSE` |
-| `MCP_EXTERNAL_PORT` | *(none)* | Port that requires `MCP_API_KEY` (remote connectors) |
+| `MCP_EXTERNAL_PORT` | *(none)* | Public port for remote clients; requires an API key or Cloudflare Access login |
 | `MCP_API_KEY` | *(none)* | Single API key for the external port (logged as `owner`) |
-| `MCP_API_KEYS_FILE` | *(none)* | JSON file of named keys (see above). With neither key setting, the external port returns 503 |
-| `MCP_RATE_LIMIT_PER_MINUTE` | `60` | Requests per minute allowed per key on the external port; over the limit returns 429 |
+| `MCP_API_KEYS_FILE` | *(none)* | JSON file of named keys ([format](./docs/remote-access.md#api-keys)). With no key or Access settings, the external port returns 503 |
+| `MCP_CF_ACCESS_TEAM_DOMAIN` | *(none)* | Cloudflare Access team domain, e.g. `https://<team>.cloudflareaccess.com` |
+| `MCP_CF_ACCESS_AUD` | *(none)* | Application Audience (AUD) tag of the Access application |
+| `MCP_RATE_LIMIT_PER_MINUTE` | `60` | Requests per minute per key or user on the external port; over the limit returns 429 |
 | `NETSTONE_SSE_URL` | `http://localhost:5000/sse` | SSE endpoint used by the sample clients |
 | `OPENAI_API_KEY` / `OPENAI_MODEL` | — / `gpt-6.2-sol` | For the sample clients |
 | `DISCORD_BOT_KEY` | *(none)* | For the Discord bot |

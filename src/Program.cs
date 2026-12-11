@@ -84,7 +84,7 @@ static async Task InitNetStone(IHost host)
 }
 
 // Optional public port for remote connectors (Meta Muse, Claude custom connectors).
-// Requests on this port need a key (MCP_API_KEY or one from MCP_API_KEYS_FILE) and are rate limited per key;
+// Requests on this port need a key (MCP_API_KEY or one from MCP_API_KEYS_FILE) or a Cloudflare Access login, and are rate limited per key/user;
 // all other ports keep the original, unauthenticated and unlimited behavior.
 var hasExternalPort = int.TryParse(builder.Configuration["MCP_EXTERNAL_PORT"], out var externalPort);
 if (hasExternalPort)
@@ -112,7 +112,11 @@ if (transportType == "SSE")
             builder.Configuration["MCP_API_KEY"],
             builder.Configuration["MCP_API_KEYS_FILE"],
             app.Services.GetRequiredService<ILogger<ApiKeyStore>>());
-        app.UseMiddleware<ExternalApiKeyMiddleware>(externalPort, keys);
+        var access = new CloudflareAccessValidator(
+            builder.Configuration["MCP_CF_ACCESS_TEAM_DOMAIN"],
+            builder.Configuration["MCP_CF_ACCESS_AUD"],
+            app.Services.GetRequiredService<ILogger<CloudflareAccessValidator>>());
+        app.UseMiddleware<ExternalApiKeyMiddleware>(externalPort, keys, access);
         app.UseRateLimiter(); // after the key check, so it can partition by key name
     }
 

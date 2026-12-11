@@ -21,6 +21,7 @@ public class ExternalApiKeyMiddlewareTests
             _ => { called = true; return Task.CompletedTask; },
             ExternalPort,
             new ApiKeyStore(apiKey, null),
+            new CloudflareAccessValidator(null, null),
             NullLogger<ExternalApiKeyMiddleware>.Instance);
         return (middleware, () => called);
     }
@@ -99,7 +100,7 @@ public class ExternalApiKeyMiddlewareTests
         // Mirrors Program.cs registration when MCP_API_KEY is unset.
         var services = new ServiceCollection().AddLogging().BuildServiceProvider();
         var app = new ApplicationBuilder(services);
-        app.UseMiddleware<ExternalApiKeyMiddleware>(ExternalPort, new ApiKeyStore(string.Empty, null));
+        app.UseMiddleware<ExternalApiKeyMiddleware>(ExternalPort, new ApiKeyStore(string.Empty, null), new CloudflareAccessValidator(null, null));
         app.Run(_ => Task.CompletedTask);
         var pipeline = app.Build();
 

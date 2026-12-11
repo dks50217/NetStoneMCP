@@ -4,7 +4,7 @@ using Microsoft.Extensions.Logging;
 namespace NetStoneMCP.Security;
 
 /// <summary>
-/// Requires an API key on requests that arrive on the external (public) port.
+/// Requires an API key, or a valid Cloudflare Access JWT, on requests that arrive on the external (public) port.
 /// Requests on any other port (e.g. the internal port used by the Discord bot) pass through unchanged.
 /// On success the key's name is stored in <see cref="HttpContext.Items"/> under <see cref="KeyNameItem"/> (used for per-key rate limiting).
 /// </summary>
@@ -15,13 +15,15 @@ public sealed class ExternalApiKeyMiddleware
     private readonly RequestDelegate _next;
     private readonly int _externalPort;
     private readonly ApiKeyStore _keys;
+    private readonly CloudflareAccessValidator _access;
     private readonly ILogger<ExternalApiKeyMiddleware> _logger;
 
-    public ExternalApiKeyMiddleware(RequestDelegate next, int externalPort, ApiKeyStore keys, ILogger<ExternalApiKeyMiddleware> logger)
+    public ExternalApiKeyMiddleware(RequestDelegate next, int externalPort, ApiKeyStore keys, CloudflareAccessValidator access, ILogger<ExternalApiKeyMiddleware> logger)
     {
         _next = next;
         _externalPort = externalPort;
         _keys = keys;
+        _access = access;
         _logger = logger;
     }
 
@@ -34,15 +36,27 @@ public sealed class ExternalApiKeyMiddleware
         }
 
         // Fail closed: if no key source is configured, the external port rejects everything.
-        if (!_keys.IsConfigured)
+        if (!_keys.IsConfigured && !_access.IsConfigured)
         {
-            _logger.LogWarning("Request on external port {Port} rejected: neither MCP_API_KEY nor MCP_API_KEYS_FILE is configured.", _externalPort);
+            _logger.LogWarning("Request on external port {Port} rejected: no API key or Cloudflare Access settings are configured.", _externalPort);
             context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
             return;
         }
 
-        var provided = ReadProvidedKey(context.Request);
-        var keyName = provided is null ? null : _keys.FindName(provided);
+        // Cloudflare Access (OAuth login) first: such requests may also carry Access's own opaque bearer token, which is not one of our keys.
+        string? keyName = null;
+        var accessJwt = context.Request.Headers[CloudflareAccessValidator.HeaderName].ToString();
+        if (!string.IsNullOrEmpty(accessJwt))
+        {
+            var user = await _access.ValidateAsync(accessJwt, context.RequestAborted);
+            keyName = user is null ? null : $"access:{user}";
+        }
+
+        if (keyName is null && _keys.IsConfigured)
+        {
+            var provided = ReadProvidedKey(context.Request);
+            keyName = provided is null ? null : _keys.FindName(provided);
+        }
         if (keyName is null)
         {
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
