@@ -40,7 +40,7 @@ docker compose up -d --build
 Set `MCP_EXTERNAL_PORT` and `MCP_API_KEY`: requests on that port must send `Authorization: Bearer <key>` (or `X-API-Key: <key>`). Other ports stay unauthenticated, for internal use only. Expose only the external port, e.g. through a Cloudflare Tunnel, and use `https://<your-host>/sse` as the connector URL.
 
 <p align="center">
-  <img src="./docs/sample7.png" alt="Claude Duet querying a character via the NetStone connector" width="360"/>
+  <img src="./docs/sample7.png" alt="Claude Duet checking FFXIV housing availability via the NetStone connector" width="360"/>
 </p>
 
 ## Tools
