@@ -1,5 +1,7 @@
+using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -81,19 +83,37 @@ static async Task InitNetStone(IHost host)
     }
 }
 
+// Optional public port for remote connectors (Meta Muse, Claude custom connectors).
+// Requests on this port need a key (MCP_API_KEY or one from MCP_API_KEYS_FILE) and are rate limited per key;
+// all other ports keep the original, unauthenticated and unlimited behavior.
+var hasExternalPort = int.TryParse(builder.Configuration["MCP_EXTERNAL_PORT"], out var externalPort);
+if (hasExternalPort)
+{
+    var perMinute = int.TryParse(builder.Configuration["MCP_RATE_LIMIT_PER_MINUTE"], out var limit) && limit > 0 ? limit : 60;
+    builder.Services.AddRateLimiter(options =>
+    {
+        options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+        options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
+            context.Items[ExternalApiKeyMiddleware.KeyNameItem] is string keyName
+                ? RateLimitPartition.GetFixedWindowLimiter(keyName, _ => new FixedWindowRateLimiterOptions { PermitLimit = perMinute, Window = TimeSpan.FromMinutes(1) })
+                : RateLimitPartition.GetNoLimiter(string.Empty));
+    });
+}
+
 var app = builder.Build();
 
 await InitNetStone(app);
 
 if (transportType == "SSE")
 {
-    // Optional public port for remote connectors (Meta Muse, Claude custom connectors).
-    // Requests on this port must carry MCP_API_KEY; all other ports keep the original, unauthenticated behavior.
-    if (int.TryParse(builder.Configuration["MCP_EXTERNAL_PORT"], out var externalPort))
+    if (hasExternalPort)
     {
-        // Pass a non-null value: UseMiddleware cannot bind a null argument and would fail at startup.
-        // An empty key makes the middleware reject every external request (503).
-        app.UseMiddleware<ExternalApiKeyMiddleware>(externalPort, builder.Configuration["MCP_API_KEY"] ?? string.Empty);
+        var keys = new ApiKeyStore(
+            builder.Configuration["MCP_API_KEY"],
+            builder.Configuration["MCP_API_KEYS_FILE"],
+            app.Services.GetRequiredService<ILogger<ApiKeyStore>>());
+        app.UseMiddleware<ExternalApiKeyMiddleware>(externalPort, keys);
+        app.UseRateLimiter(); // after the key check, so it can partition by key name
     }
 
     app.MapMcp();

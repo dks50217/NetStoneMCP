@@ -37,7 +37,18 @@ docker compose up -d --build
 
 ### Remote connectors (Claude custom connector / Claude Duet / Meta Muse)
 
-Set `MCP_EXTERNAL_PORT` and `MCP_API_KEY`: requests on that port must send `Authorization: Bearer <key>` (or `X-API-Key: <key>`). Other ports stay unauthenticated, for internal use only. Expose only the external port, e.g. through a Cloudflare Tunnel, and use `https://<your-host>/sse` as the connector URL.
+Set `MCP_EXTERNAL_PORT` plus `MCP_API_KEY` and/or `MCP_API_KEYS_FILE`: requests on that port must send `Authorization: Bearer <key>` (or `X-API-Key: <key>`) and are rate limited per key. Other ports stay unauthenticated, for internal use only. Expose only the external port, e.g. through a Cloudflare Tunnel, and use `https://<your-host>/sse` as the connector URL.
+
+To give each person their own key, point `MCP_API_KEYS_FILE` at a JSON file. Changes apply without a restart; set `"enabled": false` to revoke a key:
+
+```json
+[
+  { "name": "alice", "key": "<random key>", "enabled": true },
+  { "name": "bob", "key": "<random key>", "enabled": false }
+]
+```
+
+Generate a key with `openssl rand -hex 32`. Each request is logged with the key's name (never the key itself).
 
 <p align="center">
   <img src="./docs/sample7.png" alt="Claude Duet checking FFXIV housing availability via the NetStone connector" height="640"/>
@@ -60,7 +71,9 @@ Set `MCP_EXTERNAL_PORT` and `MCP_API_KEY`: requests on that port must send `Auth
 |---|---|---|
 | `TransportType` / `TRANSPORT_TYPE` | `Stdio` | `Stdio` or `SSE` |
 | `MCP_EXTERNAL_PORT` | *(none)* | Port that requires `MCP_API_KEY` (remote connectors) |
-| `MCP_API_KEY` | *(none)* | API key for the external port; if empty, that port returns 503 |
+| `MCP_API_KEY` | *(none)* | Single API key for the external port (logged as `owner`) |
+| `MCP_API_KEYS_FILE` | *(none)* | JSON file of named keys (see above). With neither key setting, the external port returns 503 |
+| `MCP_RATE_LIMIT_PER_MINUTE` | `60` | Requests per minute allowed per key on the external port; over the limit returns 429 |
 | `NETSTONE_SSE_URL` | `http://localhost:5000/sse` | SSE endpoint used by the sample clients |
 | `OPENAI_API_KEY` / `OPENAI_MODEL` | — / `gpt-6.2-sol` | For the sample clients |
 | `DISCORD_BOT_KEY` | *(none)* | For the Discord bot |
