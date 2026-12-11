@@ -4,6 +4,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using NetStoneMCP.Security;
 using NetStoneMCP.Services;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -90,6 +91,13 @@ await InitNetStone(app);
 
 if (transportType == "SSE")
 {
+    // Optional public port for remote connectors (Meta Muse, Claude custom connectors).
+    // Requests on this port must carry MCP_API_KEY; all other ports keep the original, unauthenticated behavior.
+    if (int.TryParse(builder.Configuration["MCP_EXTERNAL_PORT"], out var externalPort))
+    {
+        app.UseMiddleware<ExternalApiKeyMiddleware>(externalPort, builder.Configuration["MCP_API_KEY"]);
+    }
+
     app.MapMcp();
 }
 
