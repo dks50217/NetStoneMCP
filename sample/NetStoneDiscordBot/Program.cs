@@ -476,7 +476,6 @@ void InitSystemMessages(List<Microsoft.Extensions.AI.ChatMessage> messages)
     messages.Add(new(ChatRole.System, "'Link shell' 一律翻譯為 '通訊貝'。"));
     messages.Add(new(ChatRole.System, "當內容涉及「漢化」或「中文化」時，禁止調用商店工具。"));
     messages.Add(new(ChatRole.System, "「中文化」視為「漢化」的同義詞。當使用者詢問「漢化」、「最新的漢化」、「FFXIV漢化」、「中文化」或補丁下載時，請務必調用 get_ffxiv_latest_chn_text_patch 工具獲取最新版本與下載連結。"));
-    messages.Add(new(ChatRole.System, "「灰機」即為「灰機Wiki」(Huiji Wiki)。當使用者提到「用灰機查」、「查灰機」或需要查詢 FF14 設定、攻略、任務、NPC 等維基資料時，請調用 search_huiji_wiki 或相關灰機工具進行查詢。"));
     messages.Add(new(ChatRole.System,
         "【重要互動規則】當使用者的問題模稜兩可、有多種可能的查詢方向（例如只說「查巴哈」，無法確定是要查巴哈伺服器、巴哈大迷宮副本還是蠻神設定），或者有多個同名候選項時，切勿直接自行猜測回答！請務必調用 ask_user_options 工具（或輸出 [OPTION:選項名稱]），提供 2 到 5 個明確具體的選項按鈕供使用者點選確認。"));
     var personaPrompt = roleplayService.GetSystemPrompt();

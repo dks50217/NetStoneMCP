@@ -66,10 +66,6 @@ builder.Services.AddHttpClient<IFFXIVCollectService, FFXIVCollectService>(client
 {
     client.DefaultRequestHeaders.Add("User-Agent", "NetStoneMCP/1.0 (https://github.com/dks50217/NetStoneMCP)");
 });
-builder.Services.AddHttpClient<IHuijiWikiService, HuijiWikiService>(client =>
-{
-    client.DefaultRequestHeaders.Add("User-Agent", "NetStoneMCP/1.0 (https://github.com/dks50217/NetStoneMCP)");
-});
 
 static async Task InitNetStone(IHost host)
 {
