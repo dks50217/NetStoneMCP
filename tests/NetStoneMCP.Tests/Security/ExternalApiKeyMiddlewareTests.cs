@@ -1,4 +1,6 @@
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NetStoneMCP.Security;
 using NUnit.Framework;
@@ -88,6 +90,25 @@ public class ExternalApiKeyMiddlewareTests
         await middleware.InvokeAsync(context);
 
         Assert.That(nextCalled(), Is.True);
+    }
+
+    [Test]
+    public async Task UseMiddleware_WithEmptyKey_BuildsPipelineAndRejectsExternalOnly()
+    {
+        // Mirrors Program.cs registration when MCP_API_KEY is unset.
+        var services = new ServiceCollection().AddLogging().BuildServiceProvider();
+        var app = new ApplicationBuilder(services);
+        app.UseMiddleware<ExternalApiKeyMiddleware>(ExternalPort, string.Empty);
+        app.Run(_ => Task.CompletedTask);
+        var pipeline = app.Build();
+
+        var external = Context(ExternalPort);
+        await pipeline(external);
+        Assert.That(external.Response.StatusCode, Is.EqualTo(StatusCodes.Status503ServiceUnavailable));
+
+        var internalContext = Context(InternalPort);
+        await pipeline(internalContext);
+        Assert.That(internalContext.Response.StatusCode, Is.EqualTo(StatusCodes.Status200OK));
     }
 
     [Test]

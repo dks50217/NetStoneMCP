@@ -95,7 +95,9 @@ if (transportType == "SSE")
     // Requests on this port must carry MCP_API_KEY; all other ports keep the original, unauthenticated behavior.
     if (int.TryParse(builder.Configuration["MCP_EXTERNAL_PORT"], out var externalPort))
     {
-        app.UseMiddleware<ExternalApiKeyMiddleware>(externalPort, builder.Configuration["MCP_API_KEY"]);
+        // Pass a non-null value: UseMiddleware cannot bind a null argument and would fail at startup.
+        // An empty key makes the middleware reject every external request (503).
+        app.UseMiddleware<ExternalApiKeyMiddleware>(externalPort, builder.Configuration["MCP_API_KEY"] ?? string.Empty);
     }
 
     app.MapMcp();
