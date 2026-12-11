@@ -37,6 +37,8 @@ docker compose up -d --build
 
 ### Remote connectors (Claude custom connector / Claude Duet / Meta Muse)
 
+> NetStone.MCP is a lightweight, self-hosted hobby project. The public endpoint runs on a home server and is provided as-is, with no uptime guarantee; access keys may be revoked at any time.
+
 Set `MCP_EXTERNAL_PORT` plus `MCP_API_KEY` and/or `MCP_API_KEYS_FILE`: requests on that port must send `Authorization: Bearer <key>` (or `X-API-Key: <key>`) and are rate limited per key. Other ports stay unauthenticated, for internal use only. Expose only the external port, e.g. through a Cloudflare Tunnel, and use `https://<your-host>/sse` as the connector URL.
 
 To give each person their own key, point `MCP_API_KEYS_FILE` at a JSON file. Changes apply without a restart; set `"enabled": false` to revoke a key:
