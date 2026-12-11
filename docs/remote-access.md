@@ -24,10 +24,10 @@ When running in Docker, mount the folder that holds the file (for example `./con
 
 ## OAuth login with Cloudflare Access
 
-For clients that support OAuth (such as Claude), users can log in instead of using a key:
+For clients that support OAuth (such as Claude and Meta Muse), users can log in instead of using a key:
 
 1. In Cloudflare Zero Trust, create a self-hosted Access application for a hostname that routes to the external port, with an Allow policy (for example, a list of emails) and a login method such as One-time PIN.
-2. In the application's **Advanced settings**, turn on **Managed OAuth** and add your client's redirect URIs (for Claude: `https://claude.ai/api/mcp/auth_callback` and `https://claude.com/api/mcp/auth_callback`).
+2. In the application's **Advanced settings**, turn on **Managed OAuth** and add your client's redirect URIs (for Claude: `https://claude.ai/api/mcp/auth_callback` and `https://claude.com/api/mcp/auth_callback`; for Meta Muse: `https://agent.meta.ai/api/hatch/oauth/callback`).
 3. Set `MCP_CF_ACCESS_TEAM_DOMAIN` (e.g. `https://<team>.cloudflareaccess.com`) and `MCP_CF_ACCESS_AUD` (the application's **Application Audience (AUD) Tag**).
 
 The server validates the `Cf-Access-Jwt-Assertion` header (signature, issuer, audience, expiry) using the team's published signing keys, so it doesn't rely on Cloudflare being in front: a request that skips Access is rejected. Logged-in users are rate limited and logged as `access:<email>`.
