@@ -55,6 +55,10 @@ builder.Services.AddHttpClient<IXIVAPIService, XIVAPIService>(client =>
 {
     client.DefaultRequestHeaders.Add("User-Agent", "NetStoneMCP/1.0 (https://github.com/dks50217/NetStoneMCP)");
 });
+builder.Services.AddHttpClient<IUniversalisService, UniversalisService>(client =>
+{
+    client.DefaultRequestHeaders.Add("User-Agent", "NetStoneMCP/1.0 (https://github.com/dks50217/NetStoneMCP)");
+});
 builder.Services.AddHttpClient<ILodeStoneNewsService, LodeStoneNewsService>(client =>
 {
     client.DefaultRequestHeaders.Add("User-Agent", "NetStoneMCP/1.0 (https://github.com/dks50217/NetStoneMCP)");
