@@ -5,8 +5,6 @@ updates:
     directories:
       - /src
       - /tests/NetStoneMCP.Tests
-      - /sample/NetStoneDiscordBot
-      - /sample/NetStoneClient
     schedule:
       interval: weekly
     groups:
@@ -24,6 +22,28 @@ updates:
       - dependency-name: Microsoft.AspNetCore.*
         update-types: [version-update:semver-major]
       - dependency-name: Microsoft.Bcl.*
+        update-types: [version-update:semver-major]
+
+  # sample 另外一組：它們的 MCP client（0.1.0-preview）和 Microsoft.Extensions.AI 版本很舊，
+  # preview 之間就有破壞性變更（preview.8 → .14 改了命名空間），會讓整包更新卡住。
+  # 先跳過，等 sample 手動升到 MCP SDK 2.x 時再拿掉這兩條 ignore
+  - package-ecosystem: nuget
+    directories:
+      - /sample/NetStoneDiscordBot
+      - /sample/NetStoneClient
+    schedule:
+      interval: weekly
+    groups:
+      sample-minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: ModelContextProtocol*
+      - dependency-name: Microsoft.Extensions.AI*
+      - dependency-name: Microsoft.Extensions.Hosting*
+        update-types: [version-update:semver-major]
+      - dependency-name: Microsoft.Extensions.Http*
+        update-types: [version-update:semver-major]
+      - dependency-name: Microsoft.Extensions.Logging*
         update-types: [version-update:semver-major]
 
   # CI 用的 actions/checkout、actions/setup-dotnet
