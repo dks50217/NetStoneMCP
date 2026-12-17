@@ -53,7 +53,7 @@ docker compose up -d --build
 | Area | Tools |
 |---|---|
 | Character & social (Lodestone) | `get_player_info`, `get_player_class_job`, `get_character_mount_count`, `get_fc_information`, `get_fc_members`, `get_linkshell_information`, `get_crossworld_linkshell_information` |
-| Collectibles (FFXIV Collect) | `get_ffxiv_mount`, `get_ffxiv_minion`, `get_ffxiv_emote`, `get_ffxiv_hairstyle`, `get_ffxiv_orchestrion`, `get_ffxiv_blue_mage_spell`, `get_ffxiv_barding`, `get_ffxiv_fashion`, `get_ffxiv_achievement`, `search_ffxiv_collectable` |
+| Collectibles (FFXIV Collect) | `search_ffxiv_collectable` (mounts, minions, emotes, hairstyles, orchestrions, BLU spells, bardings, fashions), `get_ffxiv_achievement` |
 | Items & crafting (XIVAPI) | `get_item_by_name`, `get_item_recipes` |
 | Housing & servers | `get_house_information`, `get_data_center`, `get_world`, `get_ffxiv_cht_lock_server` |
 | News, versions & store | `ffxiv_get_current_maintenance`, `ffxiv_get_topics`, `ffxiv_get_post`, `get_ffxiv_latest_versions`, `get_ffxiv_latest_chn_text_patch`, `get_store_categories`, `get_store_new_product`, `get_store_on_sale_product`, `get_store_product` |

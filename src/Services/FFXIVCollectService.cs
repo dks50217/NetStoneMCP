@@ -14,14 +14,6 @@ namespace NetStoneMCP.Services
 {
     public interface IFFXIVCollectService
     {
-        Task<IEnumerable<CollectItemDto>?> SearchMountsAsync(string name, CancellationToken cancellationToken = default);
-        Task<IEnumerable<CollectItemDto>?> SearchMinionsAsync(string name, CancellationToken cancellationToken = default);
-        Task<IEnumerable<CollectItemDto>?> SearchEmotesAsync(string name, CancellationToken cancellationToken = default);
-        Task<IEnumerable<CollectItemDto>?> SearchHairstylesAsync(string name, CancellationToken cancellationToken = default);
-        Task<IEnumerable<CollectItemDto>?> SearchOrchestrionsAsync(string name, CancellationToken cancellationToken = default);
-        Task<IEnumerable<CollectItemDto>?> SearchSpellsAsync(string name, CancellationToken cancellationToken = default);
-        Task<IEnumerable<CollectItemDto>?> SearchBardingsAsync(string name, CancellationToken cancellationToken = default);
-        Task<IEnumerable<CollectItemDto>?> SearchFashionsAsync(string name, CancellationToken cancellationToken = default);
         Task<IEnumerable<CollectAchievementDto>?> SearchAchievementsAsync(string name, CancellationToken cancellationToken = default);
         Task<IEnumerable<CollectItemDto>?> SearchCollectablesAsync(string category, string name, CancellationToken cancellationToken = default);
     }
@@ -77,52 +69,28 @@ namespace NetStoneMCP.Services
             }
         }
 
-        public Task<IEnumerable<CollectItemDto>?> SearchMountsAsync(string name, CancellationToken cancellationToken = default)
-            => SearchEndpointAsync<CollectItemDto>("mounts", name, cancellationToken);
-
-        public Task<IEnumerable<CollectItemDto>?> SearchMinionsAsync(string name, CancellationToken cancellationToken = default)
-            => SearchEndpointAsync<CollectItemDto>("minions", name, cancellationToken);
-
-        public Task<IEnumerable<CollectItemDto>?> SearchEmotesAsync(string name, CancellationToken cancellationToken = default)
-            => SearchEndpointAsync<CollectItemDto>("emotes", name, cancellationToken);
-
-        public Task<IEnumerable<CollectItemDto>?> SearchHairstylesAsync(string name, CancellationToken cancellationToken = default)
-            => SearchEndpointAsync<CollectItemDto>("hairstyles", name, cancellationToken);
-
-        public Task<IEnumerable<CollectItemDto>?> SearchOrchestrionsAsync(string name, CancellationToken cancellationToken = default)
-            => SearchEndpointAsync<CollectItemDto>("orchestrions", name, cancellationToken);
-
-        public Task<IEnumerable<CollectItemDto>?> SearchSpellsAsync(string name, CancellationToken cancellationToken = default)
-            => SearchEndpointAsync<CollectItemDto>("spells", name, cancellationToken);
-
-        public Task<IEnumerable<CollectItemDto>?> SearchBardingsAsync(string name, CancellationToken cancellationToken = default)
-            => SearchEndpointAsync<CollectItemDto>("bardings", name, cancellationToken);
-
-        public Task<IEnumerable<CollectItemDto>?> SearchFashionsAsync(string name, CancellationToken cancellationToken = default)
-            => SearchEndpointAsync<CollectItemDto>("fashions", name, cancellationToken);
-
         public Task<IEnumerable<CollectAchievementDto>?> SearchAchievementsAsync(string name, CancellationToken cancellationToken = default)
             => SearchEndpointAsync<CollectAchievementDto>("achievements", name, cancellationToken);
 
-        public Task<IEnumerable<CollectItemDto>?> SearchCollectablesAsync(string category, string name, CancellationToken cancellationToken = default)
+        public const string Categories = "mounts, minions, emotes, hairstyles, orchestrions, spells, bardings, fashions";
+
+        /// <summary>接受單複數與 accessory 別名；不在白名單內回傳 null（避免任意字串進 URL 路徑）</summary>
+        public static string? NormalizeCategory(string category) => category.Trim().ToLowerInvariant() switch
         {
-            var normalizedCategory = category.ToLowerInvariant().Trim();
+            "mount" or "mounts" => "mounts",
+            "minion" or "minions" => "minions",
+            "emote" or "emotes" => "emotes",
+            "hairstyle" or "hairstyles" => "hairstyles",
+            "orchestrion" or "orchestrions" => "orchestrions",
+            "spell" or "spells" => "spells",
+            "barding" or "bardings" => "bardings",
+            "fashion" or "fashions" or "accessory" or "accessories" => "fashions",
+            _ => null
+        };
 
-            // Map common aliases or singular to plural endpoint names
-            normalizedCategory = normalizedCategory switch
-            {
-                "mount" => "mounts",
-                "minion" => "minions",
-                "emote" => "emotes",
-                "hairstyle" => "hairstyles",
-                "orchestrion" => "orchestrions",
-                "spell" => "spells",
-                "barding" => "bardings",
-                "fashion" or "accessory" or "accessories" => "fashions",
-                _ => normalizedCategory
-            };
-
-            return SearchEndpointAsync<CollectItemDto>(normalizedCategory, name, cancellationToken);
-        }
+        public Task<IEnumerable<CollectItemDto>?> SearchCollectablesAsync(string category, string name, CancellationToken cancellationToken = default)
+            => NormalizeCategory(category) is string endpoint
+                ? SearchEndpointAsync<CollectItemDto>(endpoint, name, cancellationToken)
+                : Task.FromResult<IEnumerable<CollectItemDto>?>(null);
     }
 }

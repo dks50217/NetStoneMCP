@@ -47,7 +47,7 @@ namespace NetStoneMCP.Tests.Services
             var logger = NullLogger<FFXIVCollectService>.Instance;
             var service = new FFXIVCollectService(client, logger);
 
-            var result = await service.SearchMountsAsync("Fatter Cat");
+            var result = await service.SearchCollectablesAsync("mounts", "Fatter Cat");
 
             Assert.IsNotNull(result);
             Assert.AreEqual(1, result!.Count());
@@ -89,7 +89,7 @@ namespace NetStoneMCP.Tests.Services
             var logger = NullLogger<FFXIVCollectService>.Instance;
             var service = new FFXIVCollectService(client, logger);
 
-            var result = await service.SearchMinionsAsync("Major-General");
+            var result = await service.SearchCollectablesAsync("minions", "Major-General");
 
             Assert.IsNotNull(result);
             Assert.AreEqual(1, result!.Count());
@@ -173,9 +173,18 @@ namespace NetStoneMCP.Tests.Services
             var logger = NullLogger<FFXIVCollectService>.Instance;
             var service = new FFXIVCollectService(client, logger);
 
-            var result = await service.SearchMountsAsync("Error");
+            var result = await service.SearchCollectablesAsync("mounts", "Error");
 
             Assert.IsNull(result);
+        }
+
+        [Test]
+        public async Task SearchCollectablesAsync_UnknownCategory_ReturnsNull()
+        {
+            var service = new FFXIVCollectService(new HttpClient(new FakeHttpMessageHandler(new HttpResponseMessage(HttpStatusCode.InternalServerError))), NullLogger<FFXIVCollectService>.Instance);
+
+            Assert.IsNull(await service.SearchCollectablesAsync("../achievements", "x"));
+            Assert.AreEqual("fashions", FFXIVCollectService.NormalizeCategory(" Accessory "));
         }
     }
 }
