@@ -96,6 +96,28 @@ namespace NetStoneMCP.Tests.Services
         }
 
         [Test]
+        public async Task GetStoreProduct_FiltersByCategoryId()
+        {
+            // 以前送 categoryID（大寫 D），API 不認得就忽略，任何分類都回傳同一份新品清單
+            var urls = new List<string>();
+            var handler = new FakeHttpMessageHandler(req =>
+            {
+                var url = req.RequestUri!.ToString();
+                urls.Add(url);
+                var body = url.Contains("/categories")
+                    ? JsonSerializer.Serialize(new StoreDto { categories = new List<StoreCategory> { new() { id = 1, name = "Costume Set" }, new() { id = 11, name = "Mounts" } } })
+                    : "{}";
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+            });
+            var service = new StoreService(new HttpClient(handler), new NullLogger<StoreService>());
+
+            await service.GetStoreProduct("mounts");
+
+            var productUrl = urls.Single(u => u.Contains("/products/"));
+            StringAssert.Contains("&categoryId=11", productUrl);
+        }
+
+        [Test]
         public async Task GetStoreNewItem_OnHttpError_ReturnsNullGracefully()
         {
             var handler = new FakeHttpMessageHandler(new HttpResponseMessage(HttpStatusCode.InternalServerError));

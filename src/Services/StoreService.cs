@@ -133,7 +133,7 @@ namespace NetStoneMCP.Services
             }
 
             var clampedLimit = Math.Clamp(limit, 1, 50);
-            var requestUri = $"{_endPoint}/products/?lang={CurrentCulture}&currency=USD&limit={clampedLimit}&offset={Offset}&categoryID={category.id}";
+            var requestUri = $"{_endPoint}/products/?lang={CurrentCulture}&currency=USD&limit={clampedLimit}&offset={Offset}&categoryId={category.id}";  // 必須是 categoryId（小寫 d）；API 會默默忽略不認得的參數，回傳預設的新品清單
             _logger.LogInformation("Calling GetStoreProduct with URI: {RequestUri}", requestUri);
 
             try
