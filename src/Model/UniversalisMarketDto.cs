@@ -48,4 +48,72 @@ namespace NetStoneMCP.Model
         [JsonPropertyName("timestamp")] public long TimestampSec { get; set; }
         public DateTimeOffset SoldAt => DateTimeOffset.FromUnixTimeSeconds(TimestampSec);
     }
+
+    public class UniversalisMultiMarketDto
+    {
+        [JsonPropertyName("items")] public Dictionary<string, UniversalisMarketDto> Items { get; set; } = new();
+    }
+
+    public class UniversalisWorld
+    {
+        [JsonPropertyName("id")] public int Id { get; set; }
+        [JsonPropertyName("name")] public string Name { get; set; } = "";
+    }
+
+    // /aggregated 端點：每個欄位分 world / dc / region 三種範圍，沒資料的範圍不會出現
+    public class UniversalisAggregatedDto
+    {
+        [JsonPropertyName("results")] public List<UniversalisAggregatedItem> Results { get; set; } = new();
+    }
+
+    public class UniversalisAggregatedItem
+    {
+        [JsonPropertyName("itemId")] public int ItemId { get; set; }
+        [JsonPropertyName("nq")] public UniversalisAggregatedQuality? Nq { get; set; }
+        [JsonPropertyName("hq")] public UniversalisAggregatedQuality? Hq { get; set; }
+    }
+
+    public class UniversalisAggregatedQuality
+    {
+        [JsonPropertyName("minListing")] public UniversalisScoped<UniversalisAggregatedPrice>? MinListing { get; set; }
+        [JsonPropertyName("recentPurchase")] public UniversalisScoped<UniversalisAggregatedPrice>? RecentPurchase { get; set; }
+        [JsonPropertyName("averageSalePrice")] public UniversalisScoped<UniversalisAggregatedPrice>? AverageSalePrice { get; set; }
+        [JsonPropertyName("dailySaleVelocity")] public UniversalisScoped<UniversalisAggregatedQuantity>? DailySaleVelocity { get; set; }
+    }
+
+    public class UniversalisScoped<T>
+    {
+        [JsonPropertyName("world")] public T? World { get; set; }
+        [JsonPropertyName("dc")] public T? Dc { get; set; }
+        [JsonPropertyName("region")] public T? Region { get; set; }
+    }
+
+    public class UniversalisAggregatedPrice
+    {
+        [JsonPropertyName("price")] public double Price { get; set; }
+        [JsonPropertyName("worldId")] public int? WorldId { get; set; }
+    }
+
+    public class UniversalisAggregatedQuantity
+    {
+        [JsonPropertyName("quantity")] public double Quantity { get; set; }
+    }
+
+    public class MarketArbitrageDto
+    {
+        public int ItemId { get; set; }
+        public string? Name { get; set; }
+        public bool Hq { get; set; }
+        /// <summary>資料中心內最低掛單所在的伺服器</summary>
+        public string BuyWorld { get; set; } = "";
+        public double BuyPrice { get; set; }
+        /// <summary>自己伺服器的成交均價（沒有則用最近成交價）</summary>
+        public double HomeSellPrice { get; set; }
+        /// <summary>扣 5% 出售稅後的每個利潤</summary>
+        public double ProfitPerUnit { get; set; }
+        /// <summary>自己伺服器每日成交量，太低代表賣不掉</summary>
+        public double HomeSalesPerDay { get; set; }
+        /// <summary>每個利潤 × 每日成交量，排序依據</summary>
+        public double ExpectedDailyProfit { get; set; }
+    }
 }

@@ -7,19 +7,22 @@ namespace NetStoneMCP.Tests.Helpers
 {
     public class FakeHttpMessageHandler : HttpMessageHandler
     {
-        private readonly HttpResponseMessage _response;
+        private readonly System.Func<HttpRequestMessage, HttpResponseMessage> _respond;
 
         public int CallCount { get; private set; }
 
-        public FakeHttpMessageHandler(HttpResponseMessage response)
+        public FakeHttpMessageHandler(HttpResponseMessage response) : this(_ => response) { }
+
+        /// <summary>依請求（例如 URL）回傳不同回應</summary>
+        public FakeHttpMessageHandler(System.Func<HttpRequestMessage, HttpResponseMessage> respond)
         {
-            _response = response;
+            _respond = respond;
         }
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             CallCount++;
-            return Task.FromResult(_response);
+            return Task.FromResult(_respond(request));
         }
     }
 }

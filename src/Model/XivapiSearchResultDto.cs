@@ -60,6 +60,8 @@ namespace NetStoneMCP.Model
         public int ItemResultTargetID { get; set; }
         public string Name { get; set; } = default!;
         public int ClassJobLevel { get; set; }
+        /// <summary>一次製作產出的數量</summary>
+        public int AmountResult { get; set; } = 1;
         public List<RecipeIngredient> Ingredients { get; set; } = new();
     }
 

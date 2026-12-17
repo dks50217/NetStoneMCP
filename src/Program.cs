@@ -73,6 +73,7 @@ builder.Services.AddHttpClient<IThaliakService, ThaliakService>(client =>
     client.DefaultRequestHeaders.Add("User-Agent", "NetStoneMCP/1.0 (https://github.com/dks50217/NetStoneMCP)");
 });
 builder.Services.AddScoped<ICustomService, CustomService>();
+builder.Services.AddScoped<ICraftProfitService, CraftProfitService>();
 builder.Services.AddHttpClient<IFFXIVCollectService, FFXIVCollectService>(client =>
 {
     client.DefaultRequestHeaders.Add("User-Agent", "NetStoneMCP/1.0 (https://github.com/dks50217/NetStoneMCP)");

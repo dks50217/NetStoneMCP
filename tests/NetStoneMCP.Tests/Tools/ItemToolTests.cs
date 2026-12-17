@@ -26,6 +26,9 @@ namespace NetStoneMCP.Tests.Tools
                 return Task.FromResult<IEnumerable<XivapiResult>?>(null);
             }
 
+            public Task<ItemResolution> ResolveItemsAsync(IEnumerable<string> items, System.Threading.CancellationToken cancellationToken = default)
+                => Task.FromResult(new ItemResolution());
+
             public Task<IEnumerable<XivapiRecipeResultDto>?> GetRecipesByItemIdAsync(int itemId, System.Threading.CancellationToken cancellationToken = default)
             {
                 if (itemId == 4551)

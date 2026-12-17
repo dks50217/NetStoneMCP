@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Text;
@@ -109,6 +110,60 @@ namespace NetStoneMCP.Tests.Services
             var result = await service.GetRecipesByItemIdAsync(9999);
 
             Assert.IsNull(result);
+        }
+
+        [Test]
+        public async Task ResolveItemsAsync_OneExactRequest_FallsBackToFuzzyForUnmatched()
+        {
+            var urls = new List<string>();
+            var handler = new FakeHttpMessageHandler(req =>
+            {
+                var url = System.Uri.UnescapeDataString(req.RequestUri!.ToString());
+                urls.Add(url);
+                // 精確比對（Name=）只找到 Potion；模糊搜尋（Name~）依關鍵字回候選
+                var body = url.Contains("Name=\"") ? """{ "results": [ { "row_id": 4551, "fields": { "Name": "Potion" } } ] }"""
+                    : url.Contains("hi-potion") ? """{ "results": [ { "row_id": 4603, "fields": { "Name": "Hi-Potion of Mind" } }, { "row_id": 4552, "fields": { "Name": "Hi-Potion" } } ] }"""
+                    : """{ "results": [ { "row_id": 4553, "fields": { "Name": "Mega-Potion" } } ] }""";
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+            });
+            var service = new XIVAPIService(new HttpClient(handler), NullLogger<XIVAPIService>.Instance);
+
+            var result = await service.ResolveItemsAsync(new[] { "Potion", "4555", "hi-potion", "Mega", "potion" });
+
+            Assert.AreEqual(4551, result.Resolved["Potion"].ItemId);
+            Assert.AreEqual(4555, result.Resolved["4555"].ItemId);      // 數字直接當 ID，不打 API
+            Assert.AreEqual(4552, result.Resolved["hi-potion"].ItemId);   // 大小寫不同 → 模糊搜尋裡找到同名
+            Assert.AreEqual("Mega-Potion", result.Unresolved["Mega"][0].Name); // 不完整 → 回候選
+            Assert.AreEqual(4, result.Resolved.Count + result.Unresolved.Count); // "potion" 與 "Potion" 視為同一個
+            Assert.AreEqual(1, urls.Count(u => u.Contains("Name=\"")));    // 所有名稱只做 1 次精確比對
+            StringAssert.Contains("Name=\"Potion\" Name=\"hi-potion\" Name=\"Mega\"", urls[0]);
+        }
+
+        private class SlowHandler : HttpMessageHandler
+        {
+            private int _inFlight;
+            public int MaxInFlight;
+            protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, System.Threading.CancellationToken cancellationToken)
+            {
+                var now = System.Threading.Interlocked.Increment(ref _inFlight);
+                lock (this) MaxInFlight = System.Math.Max(MaxInFlight, now);
+                await Task.Delay(30, cancellationToken);
+                System.Threading.Interlocked.Decrement(ref _inFlight);
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{ "results": [] }""", Encoding.UTF8, "application/json") };
+            }
+        }
+
+        [Test]
+        public async Task GetRecipesByItemIdAsync_LimitsConcurrentRequests()
+        {
+            var handler = new SlowHandler();
+            var service = new XIVAPIService(new HttpClient(handler), NullLogger<XIVAPIService>.Instance);
+
+            var results = await Task.WhenAll(Enumerable.Range(1, 12).Select(id => service.GetRecipesByItemIdAsync(id)));
+
+            Assert.LessOrEqual(handler.MaxInFlight, 4);
+            Assert.Greater(handler.MaxInFlight, 1);
+            Assert.IsTrue(results.All(r => r != null && !r.Any())); // 沒有配方 = 空集合，不是 null
         }
     }
 }
