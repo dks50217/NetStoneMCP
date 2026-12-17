@@ -145,3 +145,6 @@ if (transportType == "SSE")
 
 await app.RunAsync();
 
+
+// 讓整合測試能用 WebApplicationFactory<Program> 啟動整個 server
+public partial class Program;
