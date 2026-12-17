@@ -27,7 +27,12 @@ var mcpBuilder = builder.Services
 
 if (transportType == "SSE")
 {
-    mcpBuilder.WithHttpTransport();
+    // SDK 1.0 起舊式 SSE (/sse, /message) 預設關閉；公開 connector、docker 與 sample 都還在用 /sse
+    // ponytail: 舊式 SSE 沒有背壓，靠外部端口的 key 驗證 + rate limit 擋；client 全改用 Streamable HTTP（根路徑 /）後拿掉
+    // 新版預設 stateless，但舊式 SSE 需要 session，維持 0.3 時的有狀態模式（單一實例部署沒差）
+#pragma warning disable MCP9004
+    mcpBuilder.WithHttpTransport(o => { o.Stateless = false; o.EnableLegacySse = true; });
+#pragma warning restore MCP9004
 }
 else
 {
