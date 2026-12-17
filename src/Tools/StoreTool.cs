@@ -23,25 +23,30 @@ namespace NetStoneMCP.Tools
 
         [McpServerTool(Name = "get_store_new_product", Title = "Get FFXIV store new products")]
         [Description("Get newly released items and products in the FFXIV Online Store.")]
-        public async Task<StoreProductDto?> GetStoreNewItem(CancellationToken cancellationToken = default)
+        public async Task<StoreProductDto?> GetStoreNewItem(
+            [Description("How many products to return (1-50, default 10). The result's hasMore tells whether more exist.")] int limit = 10,
+            CancellationToken cancellationToken = default)
         {
-            return await _storeService.GetStoreNewItem(cancellationToken: cancellationToken);
+            return await _storeService.GetStoreNewItem(limit, cancellationToken);
         }
 
         [McpServerTool(Name = "get_store_on_sale_product", Title = "Get FFXIV store on sale products")]
         [Description("Get items and products currently on discount/sale in the FFXIV Online Store.")]
-        public async Task<StoreProductDto?> GetStoreOnSaleNewItem(CancellationToken cancellationToken = default)
+        public async Task<StoreProductDto?> GetStoreOnSaleNewItem(
+            [Description("How many products to return (1-50, default 10). The result's hasMore tells whether more exist.")] int limit = 10,
+            CancellationToken cancellationToken = default)
         {
-            return await _storeService.GetStoreOnSaleItem(cancellationToken: cancellationToken);
+            return await _storeService.GetStoreOnSaleItem(limit, cancellationToken);
         }
 
         [McpServerTool(Name = "get_store_product", Title = "Get FFXIV store products by category name")]
         [Description("Get FFXIV Online Store products under a specific category (e.g. 'Mounts', 'Minions', 'Costumes').")]
         public async Task<StoreProductDto?> GetStoreProduct(
             [Description("The store category name (e.g. 'Mounts', 'Minions', 'Costumes').")] string name,
+            [Description("How many products to return (1-50, default 10). The result's hasMore tells whether more exist.")] int limit = 10,
             CancellationToken cancellationToken = default)
         {
-            return await _storeService.GetStoreProduct(name, cancellationToken: cancellationToken);
+            return await _storeService.GetStoreProduct(name, limit, cancellationToken);
         }
     }
 }

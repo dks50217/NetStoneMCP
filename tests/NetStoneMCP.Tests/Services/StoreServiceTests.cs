@@ -118,6 +118,29 @@ namespace NetStoneMCP.Tests.Services
         }
 
         [Test]
+        public async Task GetStoreNewItem_PassesLimit_AndReportsHasMore()
+        {
+            string? url = null;
+            var handler = new FakeHttpMessageHandler(req =>
+            {
+                url = req.RequestUri!.ToString();
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"status":0,"products":[{"name":"A","priceText":"$1","thumbnailUrl":"x"}],"meta":{"count":1,"nextOffset":1}}""", Encoding.UTF8, "application/json")
+                };
+            });
+            var service = new StoreService(new HttpClient(handler), new NullLogger<StoreService>());
+
+            var result = await service.GetStoreNewItem(limit: 20);
+
+            StringAssert.Contains("limit=20", url);
+            Assert.IsTrue(result!.hasMore);
+            var json = JsonSerializer.Serialize(result);
+            StringAssert.DoesNotContain("thumbnail", json.ToLowerInvariant());
+            StringAssert.DoesNotContain("meta", json);
+        }
+
+        [Test]
         public async Task GetStoreNewItem_OnHttpError_ReturnsNullGracefully()
         {
             var handler = new FakeHttpMessageHandler(new HttpResponseMessage(HttpStatusCode.InternalServerError));
