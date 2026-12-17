@@ -1,0 +1,171 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using NUnit.Framework;
+
+namespace NetStoneMCP.Tests.Integration;
+
+public class ToolReliabilityTests
+{
+    private WebApplicationFactory<Program> _factory = null!;
+    private HttpClient _client = null!;
+    private int _requests;
+
+    [OneTimeSetUp]
+    public void Start()
+    {
+        _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b => b
+            .UseSetting("TransportType", "Http")
+            .UseSetting("MCP_TOOL_TIMEOUT_SECONDS", "1")
+            .ConfigureTestServices(s => s.ConfigureHttpClientDefaults(client =>
+                client.ConfigurePrimaryHttpMessageHandler(() => new TestApi(() => Interlocked.Increment(ref _requests))))));
+        _client = _factory.CreateClient();
+        _client.Timeout = TimeSpan.FromSeconds(8);
+    }
+
+    [OneTimeTearDown]
+    public void Stop()
+    {
+        _client.Dispose();
+        _factory.Dispose();
+    }
+
+    private sealed class TestApi(Action count) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            count();
+            var uri = request.RequestUri!;
+            if (uri.Host == "v2.xivapi.com")
+            {
+                if (uri.Query.Contains("ItemResult=1200"))
+                    return new(HttpStatusCode.OK) { Content = new StringContent("""
+                        {"results":[{"fields":{"Ingredient":[{"value":2}],"AmountIngredient":[1]}}]}
+                        """) };
+                if (uri.Query.Contains("ItemResult=1000"))
+                {
+                    var recipe = new { fields = new
+                    {
+                        Ingredient = Enumerable.Range(2000, 45).Select(value => new { value }),
+                        AmountIngredient = Enumerable.Repeat(1, 45)
+                    }};
+                    return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { results = new[] { recipe } }) };
+                }
+                return new(HttpStatusCode.OK) { Content = new StringContent("""{"results":[]}""") };
+            }
+
+            if (uri.AbsolutePath.Contains("/aggregated/"))
+                return new(HttpStatusCode.OK) { Content = new StringContent("""{"results":[{"itemId":111,"nq":{"recentPurchase":{"world":{"price":20}}}}]}""") };
+            switch (Uri.UnescapeDataString(uri.Segments.Last()))
+            {
+                case "worlds": return new(HttpStatusCode.OK) { Content = new StringContent("""[{"id":1,"name":"Home"}]""") };
+                case "data-centers": return new(HttpStatusCode.OK) { Content = new StringContent("""[{"name":"DC","worlds":[1]}]""") };
+                case "111,112": return new(HttpStatusCode.OK) { Content = new StringContent("""{"items":{"111":{"itemID":111}}}""") };
+                case "1200,2": return new(HttpStatusCode.OK) { Content = new StringContent("""{"items":{"1200":{"itemID":1200,"minPriceHQ":100}}}""") };
+                case "101": throw new HttpRequestException("private upstream details");
+                case "102":
+                    var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+                    response.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(17));
+                    return response;
+                case "103": await Task.Delay(Timeout.Infinite, ct); break;
+                case "104": return new(HttpStatusCode.NotFound);
+                case "105": return new(HttpStatusCode.OK) { Content = new StringContent("{}") };
+                case "106": return new(HttpStatusCode.OK) { Content = new StringContent("""{"itemID":106,"minPriceNQ":42}""") };
+            }
+            throw new InvalidOperationException("Unexpected test request");
+        }
+    }
+
+    private async Task<JsonElement> Call(string name, object arguments)
+    {
+        var payload = new
+        {
+            jsonrpc = "2.0", id = 1, method = "tools/call",
+            @params = new
+            {
+                name, arguments,
+                _meta = new Dictionary<string, object>
+                {
+                    ["io.modelcontextprotocol/protocolVersion"] = "2026-07-28",
+                    ["io.modelcontextprotocol/clientInfo"] = new { name = "test", version = "1" },
+                    ["io.modelcontextprotocol/clientCapabilities"] = new { }
+                }
+            }
+        };
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/") { Content = JsonContent.Create(payload) };
+        request.Headers.Accept.ParseAdd("application/json, text/event-stream");
+        request.Headers.Add("Mcp-Method", "tools/call");
+        request.Headers.Add("Mcp-Name", name);
+        request.Headers.Add("MCP-Protocol-Version", "2026-07-28");
+        using var response = await _client.SendAsync(request);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.IsTrue(response.IsSuccessStatusCode, body);
+        var data = body.Split('\n').FirstOrDefault(line => line.StartsWith("data: {"))?[6..] ?? body;
+        using var doc = JsonDocument.Parse(data);
+        Assert.IsTrue(doc.RootElement.TryGetProperty("result", out var result), data);
+        return result.Clone();
+    }
+
+    private static void AssertToolError(JsonElement result, string expected)
+    {
+        Assert.IsTrue(result.GetProperty("isError").GetBoolean(), result.ToString());
+        StringAssert.Contains(expected, result.GetProperty("content")[0].GetProperty("text").GetString());
+        StringAssert.DoesNotContain("private upstream details", result.ToString());
+    }
+
+    [TestCase("101", "Universalis is temporarily unavailable")]
+    [TestCase("102", "17 seconds")]
+    [TestCase("103", "timed out")]
+    [TestCase("104", "Market not found")]
+    [TestCase("105", "invalid data")]
+    public async Task MarketFailureIsActionable(string item, string expected)
+    {
+        var result = await Call("get_market_price", new { worldOrDataCenter = "Mana", item });
+        AssertToolError(result, expected);
+    }
+
+    [Test]
+    public async Task PartialArbitragePreservesResultArrayAndReportsMissingItem()
+    {
+        var reply = await Call("get_market_arbitrage", new { homeWorld = "Home", items = new[] { "111", "112" } });
+        var data = reply.GetProperty("structuredContent");
+        Assert.IsTrue(data.GetProperty("isPartial").GetBoolean());
+        Assert.AreEqual(112, data.GetProperty("missingItemIds")[0].GetInt32());
+        Assert.AreEqual(0, data.GetProperty("result").GetArrayLength());
+    }
+
+    [Test]
+    public async Task MissingIngredientPriceOmitsProfitAndReportsWarning()
+    {
+        var reply = await Call("get_craft_profit", new { worldOrDataCenter = "Mana", item = "1200" });
+        var data = reply.GetProperty("structuredContent");
+        Assert.IsTrue(data.GetProperty("isPartial").GetBoolean());
+        Assert.Greater(data.GetProperty("warnings").GetArrayLength(), 0);
+        Assert.IsFalse(data.TryGetProperty("profitPerUnit", out _));
+        Assert.IsFalse(data.TryGetProperty("craftCostPerUnit", out _));
+    }
+
+    [Test]
+    public async Task EmptyItemSearchIsSuccessful()
+    {
+        var result = await Call("get_item_by_name", new { name = "Absent" });
+        Assert.IsFalse(result.TryGetProperty("isError", out var error) && error.GetBoolean());
+        Assert.AreEqual("[]", result.GetProperty("content")[0].GetProperty("text").GetString());
+    }
+
+    [Test]
+    public async Task ParallelRecipeRequestsShareOneBudgetAndNextCallGetsFreshBudget()
+    {
+        var before = _requests;
+        var result = await Call("get_craft_profit", new { worldOrDataCenter = "Mana", item = "1000" });
+        AssertToolError(result, "request limit");
+        Assert.AreEqual(40, _requests - before);
+
+        var next = await Call("get_market_price", new { worldOrDataCenter = "Mana", item = "106" });
+        Assert.AreEqual(42, next.GetProperty("structuredContent").GetProperty("minPriceNQ").GetInt32());
+    }
+}

@@ -23,41 +23,58 @@ namespace NetStoneMCP.Services
 {
     public interface INetStoneService
     {
-        Task InitializeAsync();
-        Task<LodestoneCharacter?> GetCharacterInfo(string id);
-        Task<FreeCompanySearchEntry?> GetFCInformation(string name, string world);
-        Task<CharacterClassJob?> GetCharacterClassJob(string id);
-        Task<CharacterSearchEntry?> GetCharacterId(string name, string? world);
-        Task<IEnumerable<FreeCompanyMembersEntry>?> GetFCMembers(string id);
-        Task<CrossworldLinkshellSearchEntry?> GetCrossworldLinkshellId(string name, string world);
-        Task<LodestoneCrossworldLinkshell?> GetCrossworldLinkshell(string id);
-        Task<LinkshellSearchEntry?> GetLinkshellId(string name, string world);
-        Task<LodestoneLinkshell?> GetLinkshell(string id);
-        Task<CharacterCollectable?> GetCharacterMount(string id);
+        Task<LodestoneCharacter?> GetCharacterInfo(string id, CancellationToken cancellationToken = default);
+        Task<FreeCompanySearchEntry?> GetFCInformation(string name, string world, CancellationToken cancellationToken = default);
+        Task<CharacterClassJob?> GetCharacterClassJob(string id, CancellationToken cancellationToken = default);
+        Task<CharacterSearchEntry?> GetCharacterId(string name, string? world, CancellationToken cancellationToken = default);
+        Task<IEnumerable<FreeCompanyMembersEntry>?> GetFCMembers(string id, CancellationToken cancellationToken = default);
+        Task<CrossworldLinkshellSearchEntry?> GetCrossworldLinkshellId(string name, string world, CancellationToken cancellationToken = default);
+        Task<LodestoneCrossworldLinkshell?> GetCrossworldLinkshell(string id, CancellationToken cancellationToken = default);
+        Task<LinkshellSearchEntry?> GetLinkshellId(string name, string world, CancellationToken cancellationToken = default);
+        Task<LodestoneLinkshell?> GetLinkshell(string id, CancellationToken cancellationToken = default);
+        Task<CharacterCollectable?> GetCharacterMount(string id, CancellationToken cancellationToken = default);
     }
 
-    public class NetStoneService : INetStoneService
+    public class NetStoneService(Func<Task<LodestoneClient>>? factory = null) : INetStoneService
     {
-        private LodestoneClient? _lodestoneClient;
+        private readonly object _gate = new();
+        private Task<LodestoneClient>? _initialization;
 
-        public async Task InitializeAsync()
+        // One shared attempt. A cancelled caller stops waiting without cancelling other callers.
+        private Task<LodestoneClient> GetClientAsync()
         {
-            if (_lodestoneClient is null)
+            lock (_gate)
             {
-                _lodestoneClient = await LodestoneClient.GetClientAsync();
+                if (_initialization is null || _initialization.IsFaulted || _initialization.IsCanceled)
+                    _initialization = factory?.Invoke() ?? LodestoneClient.GetClientAsync();
+
+                return _initialization;
             }
         }
 
-        public async Task<CharacterSearchEntry?> GetCharacterId(string name, string? world)
+        private async Task<T> QueryAsync<T>(Func<LodestoneClient, Task<T>> query, CancellationToken ct)
         {
-            if (_lodestoneClient == null)
-                throw new InvalidOperationException("LodestoneClient is not initialized. Call InitializeAsync() first.");
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                var client = await GetClientAsync().WaitAsync(ct);
+                ct.ThrowIfCancellationRequested();
+                // NetStone 1.4.1 does not expose cancellation tokens for these operations.
+                return await query(client).WaitAsync(ct);
+            }
+            catch (Exception ex) when (UpstreamException.ShouldWrap(ex, ct))
+            {
+                throw new UpstreamException("Lodestone", ex);
+            }
+        }
 
-            var searchResponse = await _lodestoneClient.SearchCharacter(new CharacterSearchQuery()
+        public async Task<CharacterSearchEntry?> GetCharacterId(string name, string? world, CancellationToken cancellationToken = default)
+        {
+            var searchResponse = await QueryAsync(client => client.SearchCharacter(new CharacterSearchQuery()
             {
                 CharacterName = name,
                 World = world ?? string.Empty
-            });
+            }), cancellationToken);
 
             var lodestoneCharacter =
                 searchResponse?.Results
@@ -66,64 +83,49 @@ namespace NetStoneMCP.Services
             return lodestoneCharacter;
         }
 
-        public async Task<LodestoneCharacter?> GetCharacterInfo(string id)
+        public async Task<LodestoneCharacter?> GetCharacterInfo(string id, CancellationToken cancellationToken = default)
         {
-            if (_lodestoneClient == null)
-                throw new InvalidOperationException("LodestoneClient is not initialized. Call InitializeAsync() first.");
-
-            var character = await _lodestoneClient.GetCharacter(id);
+            var character = await QueryAsync(client => client.GetCharacter(id), cancellationToken);
 
             return character;
         }
 
-        public async Task<FreeCompanySearchEntry?> GetFCInformation(string name, string world)
+        public async Task<FreeCompanySearchEntry?> GetFCInformation(string name, string world, CancellationToken cancellationToken = default)
         {
-            if (_lodestoneClient == null)
-                throw new InvalidOperationException("LodestoneClient is not initialized. Call InitializeAsync() first.");
-
-            var searchResponse = await _lodestoneClient.SearchFreeCompany(new FreeCompanySearchQuery()
+            var searchResponse = await QueryAsync(client => client.SearchFreeCompany(new FreeCompanySearchQuery()
             {
                 Name = name,
                 World = world
-            });
+            }), cancellationToken);
 
             var freeCompany = searchResponse?.Results.FirstOrDefault(entry => string.Equals(entry.Name, name, StringComparison.OrdinalIgnoreCase));
 
             return freeCompany;
         }
 
-        public async Task<IEnumerable<FreeCompanyMembersEntry>?> GetFCMembers(string id)
+        public async Task<IEnumerable<FreeCompanyMembersEntry>?> GetFCMembers(string id, CancellationToken cancellationToken = default)
         {
-            if (_lodestoneClient == null)
-                throw new InvalidOperationException("LodestoneClient is not initialized. Call InitializeAsync() first.");
-
-            var searchResponse = await _lodestoneClient.GetFreeCompanyMembers(id: id);
+            var searchResponse = await QueryAsync(client => client.GetFreeCompanyMembers(id: id), cancellationToken);
 
             var freeCompanyMembers = searchResponse?.Members;
 
             return freeCompanyMembers;
         }
 
-        public async Task<CharacterClassJob?> GetCharacterClassJob(string id)
+        public async Task<CharacterClassJob?> GetCharacterClassJob(string id, CancellationToken cancellationToken = default)
         {
-            if (_lodestoneClient == null)
-                throw new InvalidOperationException("LodestoneClient is not initialized. Call InitializeAsync() first.");
-
-            var classJobResponse = await _lodestoneClient.GetCharacterClassJob(id: id);
+            var classJobResponse = await QueryAsync(client => client.GetCharacterClassJob(id: id), cancellationToken);
 
             return classJobResponse;
         }
 
-        public async Task<CrossworldLinkshellSearchEntry?> GetCrossworldLinkshellId(string name, string world)
+        public async Task<CrossworldLinkshellSearchEntry?> GetCrossworldLinkshellId(string name, string world, CancellationToken cancellationToken = default)
         {
-            if (_lodestoneClient == null)
-                throw new InvalidOperationException("LodestoneClient is not initialized. Call InitializeAsync() first.");
-
-            var searchResponse = await _lodestoneClient.SearchCrossworldLinkshell(new CrossworldLinkshellSearchQuery()
+            var searchResponse = await QueryAsync(client => client.SearchCrossworldLinkshell(new CrossworldLinkshellSearchQuery()
             {
                DataCenter = world,
                Name = name
-            });
+            }), cancellationToken);
 
             var crossworldLinkshell =
                searchResponse?.Results
@@ -132,26 +134,20 @@ namespace NetStoneMCP.Services
             return crossworldLinkshell;
         }
 
-        public async Task<LodestoneCrossworldLinkshell?> GetCrossworldLinkshell(string id)
+        public async Task<LodestoneCrossworldLinkshell?> GetCrossworldLinkshell(string id, CancellationToken cancellationToken = default)
         {
-            if (_lodestoneClient == null)
-                throw new InvalidOperationException("LodestoneClient is not initialized. Call InitializeAsync() first.");
-
-            var result = await _lodestoneClient.GetCrossworldLinkshell(id: id);
+            var result = await QueryAsync(client => client.GetCrossworldLinkshell(id: id), cancellationToken);
 
             return result;
         }
 
-        public async Task<LinkshellSearchEntry?> GetLinkshellId(string name, string world)
+        public async Task<LinkshellSearchEntry?> GetLinkshellId(string name, string world, CancellationToken cancellationToken = default)
         {
-            if (_lodestoneClient == null)
-                throw new InvalidOperationException("LodestoneClient is not initialized. Call InitializeAsync() first.");
-
-            var searchResponse = await _lodestoneClient.SearchLinkshell(new LinkshellSearchQuery()
+            var searchResponse = await QueryAsync(client => client.SearchLinkshell(new LinkshellSearchQuery()
             {
                 DataCenter = world,
                 Name = name
-            });
+            }), cancellationToken);
 
             var linkshell =
                searchResponse?.Results
@@ -160,22 +156,16 @@ namespace NetStoneMCP.Services
             return linkshell;
         }
 
-        public async Task<LodestoneLinkshell?> GetLinkshell(string id)
+        public async Task<LodestoneLinkshell?> GetLinkshell(string id, CancellationToken cancellationToken = default)
         {
-            if (_lodestoneClient == null)
-                throw new InvalidOperationException("LodestoneClient is not initialized. Call InitializeAsync() first.");
-
-            var result = await _lodestoneClient.GetLinkshell(id: id);
+            var result = await QueryAsync(client => client.GetLinkshell(id: id), cancellationToken);
 
             return result;
         }
 
-        public async Task<CharacterCollectable?> GetCharacterMount(string id)
+        public async Task<CharacterCollectable?> GetCharacterMount(string id, CancellationToken cancellationToken = default)
         {
-            if (_lodestoneClient == null)
-                throw new InvalidOperationException("LodestoneClient is not initialized. Call InitializeAsync() first.");
-
-            var result = await _lodestoneClient.GetCharacterMount(id);
+            var result = await QueryAsync(client => client.GetCharacterMount(id), cancellationToken);
 
             return result;
         }

@@ -100,16 +100,14 @@ namespace NetStoneMCP.Tests.Services
         }
 
         [Test]
-        public async Task GetRecipesByItemIdAsync_WhenError_ReturnsNull()
+        public void GetRecipesByItemIdAsync_WhenError_ThrowsUpstreamException()
         {
             var handler = new FakeHttpMessageHandler(new HttpResponseMessage(HttpStatusCode.InternalServerError));
             var client = new HttpClient(handler);
             var logger = new NullLogger<XIVAPIService>();
             var service = new XIVAPIService(client, logger);
 
-            var result = await service.GetRecipesByItemIdAsync(9999);
-
-            Assert.IsNull(result);
+            Assert.ThrowsAsync<UpstreamException>(() => service.GetRecipesByItemIdAsync(9999));
         }
 
         [Test]
@@ -137,6 +135,48 @@ namespace NetStoneMCP.Tests.Services
             Assert.AreEqual(4, result.Resolved.Count + result.Unresolved.Count); // "potion" 與 "Potion" 視為同一個
             Assert.AreEqual(1, urls.Count(u => u.Contains("Name=\"")));    // 所有名稱只做 1 次精確比對
             StringAssert.Contains("Name=\"Potion\" Name=\"hi-potion\" Name=\"Mega\"", urls[0]);
+        }
+
+        [Test]
+        public void ResolveItemsAsync_UnmatchedBatchStopsAfterFiveFuzzyRequests()
+        {
+            var handler = new FakeHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"results":[]}""")
+            });
+            var service = new XIVAPIService(new HttpClient(handler), NullLogger<XIVAPIService>.Instance);
+            var error = Assert.ThrowsAsync<ModelContextProtocol.McpException>(() =>
+                service.ResolveItemsAsync(Enumerable.Range(1, 100).Select(i => $"Unknown {i}")));
+
+            Assert.AreEqual(6, handler.CallCount);
+            StringAssert.Contains("item IDs", error!.Message);
+        }
+
+        [TestCase(HttpStatusCode.TooManyRequests)]
+        [TestCase(HttpStatusCode.ServiceUnavailable)]
+        public void ResolveItemsAsync_UpstreamFailureDoesNotTriggerFuzzyRequests(HttpStatusCode status)
+        {
+            var handler = new FakeHttpMessageHandler(new HttpResponseMessage(status));
+            var service = new XIVAPIService(new HttpClient(handler), NullLogger<XIVAPIService>.Instance);
+            var error = Assert.ThrowsAsync<UpstreamException>(() => service.ResolveItemsAsync(["Potion", "Hi-Potion"]));
+
+            Assert.AreEqual(1, handler.CallCount);
+            Assert.AreEqual(status == HttpStatusCode.TooManyRequests, error!.RateLimited);
+        }
+
+        [Test]
+        public void ResolveItemsAsync_CancellationStopsSearch()
+        {
+            using var cts = new CancellationTokenSource();
+            var handler = new FakeHttpMessageHandler(_ =>
+            {
+                cts.Cancel();
+                throw new OperationCanceledException(cts.Token);
+            });
+            var service = new XIVAPIService(new HttpClient(handler), NullLogger<XIVAPIService>.Instance);
+
+            Assert.CatchAsync<OperationCanceledException>(() => service.ResolveItemsAsync(["Potion", "Hi-Potion"], cts.Token));
+            Assert.AreEqual(1, handler.CallCount);
         }
 
         private class SlowHandler : HttpMessageHandler

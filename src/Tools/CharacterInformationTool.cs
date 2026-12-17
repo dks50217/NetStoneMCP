@@ -30,13 +30,13 @@ namespace NetStoneMCP.Tools
           CancellationToken cancellationToken = default
       )
         {
-            var character = await _netStoneService.GetCharacterId(name, world);
+            var character = await _netStoneService.GetCharacterId(name, world, cancellationToken);
 
             if (character is null) return null;
 
             if (string.IsNullOrEmpty(character.Id)) return null;
 
-            var characterInfo = await _netStoneService.GetCharacterInfo(character.Id);
+            var characterInfo = await _netStoneService.GetCharacterInfo(character.Id, cancellationToken);
 
             if (characterInfo is null) return null;
 
@@ -95,13 +95,13 @@ namespace NetStoneMCP.Tools
             CancellationToken cancellationToken = default
         )
         {
-            var character = await _netStoneService.GetCharacterId(name, world);
+            var character = await _netStoneService.GetCharacterId(name, world, cancellationToken);
 
             if (character is null) return null;
 
             if (string.IsNullOrEmpty(character.Id)) return null;
 
-            var classJob = await _netStoneService.GetCharacterClassJob(character.Id);
+            var classJob = await _netStoneService.GetCharacterClassJob(character.Id, cancellationToken);
             if (classJob is null) return null;
 
             var json = System.Text.Json.JsonSerializer.SerializeToNode(classJob, classJob.GetType(), ModelContextProtocol.McpJsonUtilities.DefaultOptions)?.AsObject();
@@ -116,13 +116,13 @@ namespace NetStoneMCP.Tools
             CancellationToken cancellationToken = default
         )
         {
-            var character = await _netStoneService.GetCharacterId(name, world);
+            var character = await _netStoneService.GetCharacterId(name, world, cancellationToken);
 
             if (character is null) return null;
 
             if (string.IsNullOrEmpty(character.Id)) return null;
 
-            var mountInfo = await _netStoneService.GetCharacterMount(character.Id);
+            var mountInfo = await _netStoneService.GetCharacterMount(character.Id, cancellationToken);
 
             if (mountInfo is null) return null;
 

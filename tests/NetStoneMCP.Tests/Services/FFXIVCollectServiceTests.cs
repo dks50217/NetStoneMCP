@@ -166,16 +166,14 @@ namespace NetStoneMCP.Tests.Services
         }
 
         [Test]
-        public async Task SearchMountsAsync_WhenHttpError_ReturnsNull()
+        public void SearchMountsAsync_WhenHttpError_ThrowsUpstreamException()
         {
             var handler = new FakeHttpMessageHandler(new HttpResponseMessage(HttpStatusCode.InternalServerError));
             var client = new HttpClient(handler);
             var logger = NullLogger<FFXIVCollectService>.Instance;
             var service = new FFXIVCollectService(client, logger);
 
-            var result = await service.SearchCollectablesAsync("mounts", "Error");
-
-            Assert.IsNull(result);
+            Assert.ThrowsAsync<UpstreamException>(() => service.SearchCollectablesAsync("mounts", "Error"));
         }
 
         [Test]

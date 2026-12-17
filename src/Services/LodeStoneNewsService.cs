@@ -40,6 +40,7 @@ namespace NetStoneMCP.Services
 
         public async Task<LodeStoneNewsMaintenance?> GetCurrentMaintenances(CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (_cache != null && _cache.TryGetValue(MaintenanceCacheKey, out LodeStoneNewsMaintenance? cached) && cached != null)
             {
                 return cached;
@@ -58,15 +59,16 @@ namespace NetStoneMCP.Services
 
                 return results;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (UpstreamException.ShouldWrap(ex, cancellationToken))
             {
                 _logger?.LogError(ex, "Failed to get current maintenance from LodestoneNews.");
-                return null;
+                throw new UpstreamException("Lodestone News", ex);
             }
         }
 
         public async Task<IEnumerable<LodeStoneNewsItem>?> GetTopics(CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (_cache != null && _cache.TryGetValue(TopicsCacheKey, out IEnumerable<LodeStoneNewsItem>? cached) && cached != null)
             {
                 return cached;
@@ -85,17 +87,18 @@ namespace NetStoneMCP.Services
                     return list;
                 }
 
-                return results;
+                throw new InvalidDataException();
             }
-            catch (Exception ex)
+            catch (Exception ex) when (UpstreamException.ShouldWrap(ex, cancellationToken))
             {
                 _logger?.LogError(ex, "Failed to get topics from LodestoneNews.");
-                return null;
+                throw new UpstreamException("Lodestone News", ex);
             }
         }
 
         public async Task<LodeStoneNewsItem?> GetPost(string id, CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var cacheKey = $"{PostCacheKeyPrefix}{id}";
             if (_cache != null && _cache.TryGetValue(cacheKey, out LodeStoneNewsItem? cached) && cached != null)
             {
@@ -115,10 +118,11 @@ namespace NetStoneMCP.Services
 
                 return results;
             }
-            catch (Exception ex)
+            catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound) { return null; }
+            catch (Exception ex) when (UpstreamException.ShouldWrap(ex, cancellationToken))
             {
                 _logger?.LogError(ex, "Failed to get post '{PostId}' from LodestoneNews.", id);
-                return null;
+                throw new UpstreamException("Lodestone News", ex);
             }
         }
     }

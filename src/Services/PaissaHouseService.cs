@@ -42,6 +42,7 @@ namespace NetStoneMCP.Services
 
         public async Task<IEnumerable<PaissaHouseDto>?> GetHouseList(int id, CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var cacheKey = $"{CacheKeyPrefix}{id}";
             if (_cache != null && _cache.TryGetValue(cacheKey, out IEnumerable<PaissaHouseDto>? cached) && cached != null)
             {
@@ -50,7 +51,7 @@ namespace NetStoneMCP.Services
 
             try
             {
-                var response = await _httpClient.GetAsync($"{_endPoint}/{id}", cancellationToken);
+                using var response = await _httpClient.GetAsync($"{_endPoint}/{id}", cancellationToken);
 
                 response.EnsureSuccessStatusCode();
 
@@ -62,7 +63,7 @@ namespace NetStoneMCP.Services
                 });
 
                 if (houseInfo?.districts == null)
-                    return null;
+                    throw new InvalidDataException();
 
                 var list = houseInfo.districts
                     .SelectMany(district =>
@@ -93,10 +94,10 @@ namespace NetStoneMCP.Services
 
                 return list;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (UpstreamException.ShouldWrap(ex, cancellationToken))
             {
                 _logger?.LogError(ex, "Error fetching house list for world id: {WorldId}", id);
-                return null;
+                throw new UpstreamException("PaissaDB", ex);
             }
         }
 

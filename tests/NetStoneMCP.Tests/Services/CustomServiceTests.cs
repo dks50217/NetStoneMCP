@@ -68,7 +68,7 @@ namespace NetStoneMCP.Tests.Services
         }
 
         [Test]
-        public async Task GetGithubLastReleaseAsync_WhenApiThrowsException_ReturnsNullGracefully()
+        public void GetGithubLastReleaseAsync_WhenApiThrowsException_ThrowsUpstreamException()
         {
             var mockReleasesClient = new Mock<IReleasesClient>();
             var mockRepositoriesClient = new Mock<IRepositoriesClient>();
@@ -89,9 +89,7 @@ namespace NetStoneMCP.Tests.Services
             var logger = NullLogger<CustomService>.Instance;
             var service = new CustomService(logger, null, mockGithubClient.Object);
 
-            var res = await service.GetGithubLastReleaseAsync();
-
-            Assert.IsNull(res, "Should return null on API exception without throwing");
+            Assert.ThrowsAsync<UpstreamException>(() => service.GetGithubLastReleaseAsync());
         }
     }
 }

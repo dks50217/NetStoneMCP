@@ -46,7 +46,8 @@ namespace NetStoneMCP.Tools
             [Description("How many products to return (1-50, default 10). The result's hasMore tells whether more exist.")] int limit = 10,
             CancellationToken cancellationToken = default)
         {
-            return await _storeService.GetStoreProduct(name, limit, cancellationToken);
+            return await _storeService.GetStoreProduct(name, limit, cancellationToken)
+                ?? throw new ModelContextProtocol.McpException("Unknown category. Use get_store_categories to check the name.");
         }
     }
 }

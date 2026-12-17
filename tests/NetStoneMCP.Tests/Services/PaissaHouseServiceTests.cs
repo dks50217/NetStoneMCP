@@ -62,15 +62,13 @@ namespace NetStoneMCP.Tests.Services
         }
 
         [Test]
-        public async Task GetHouseList_WhenHttpError_ReturnsNull()
+        public void GetHouseList_WhenHttpError_ThrowsUpstreamException()
         {
             var handler = new FakeHttpMessageHandler(new HttpResponseMessage(HttpStatusCode.InternalServerError));
             var client = new HttpClient(handler);
             var service = new PaissaHouseService(client);
 
-            var result = await service.GetHouseList(999);
-
-            Assert.IsNull(result);
+            Assert.ThrowsAsync<UpstreamException>(() => service.GetHouseList(999));
         }
     }
 }

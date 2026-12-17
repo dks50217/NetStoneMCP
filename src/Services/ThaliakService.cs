@@ -59,6 +59,7 @@ namespace NetStoneMCP.Services
 
         public async Task<IReadOnlyList<LatestVersionDto>> GetLatestVersionsAsync(CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (_cache != null && _cache.TryGetValue(CacheKey, out IReadOnlyList<LatestVersionDto>? cached) && cached != null)
             {
                 return cached;
@@ -87,10 +88,10 @@ namespace NetStoneMCP.Services
                 _cache?.Set(CacheKey, (IReadOnlyList<LatestVersionDto>)list, TimeSpan.FromMinutes(10));
                 return list;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (UpstreamException.ShouldWrap(ex, cancellationToken))
             {
                 _logger?.LogError(ex, "Error fetching latest FFXIV versions from Thaliak");
-                return Array.Empty<LatestVersionDto>();
+                throw new UpstreamException("Thaliak", ex);
             }
         }
 
@@ -164,6 +165,7 @@ r{i}: repository(slug:""{slug}"") {{
 
         private async Task<JsonDocument> PostGraphQLAsync(string query, CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var payload = new { query, variables = (object?)null };
 
             using var req = new HttpRequestMessage(HttpMethod.Post, new Uri(_endPoint))
@@ -174,17 +176,15 @@ r{i}: repository(slug:""{slug}"") {{
             req.Headers.TryAddWithoutValidation("User-Agent", "NetStoneMCP/1.0");
 
             using var res = await _http.SendAsync(req, cancellationToken);
+            res.EnsureSuccessStatusCode();
             var body = await res.Content.ReadAsStringAsync(cancellationToken);
-
-            if (!res.IsSuccessStatusCode)
-                throw new InvalidOperationException($"HTTP {(int)res.StatusCode} {res.ReasonPhrase}\n{body}");
 
             var doc = JsonDocument.Parse(body);
 
             if (doc.RootElement.TryGetProperty("errors", out var errors) && errors.ValueKind == JsonValueKind.Array && errors.GetArrayLength() > 0)
             {
-                var msg = errors[0].GetProperty("message").GetString();
-                throw new InvalidOperationException($"GraphQL error: {msg}\n{body}");
+                doc.Dispose();
+                throw new InvalidDataException("GraphQL response contains errors.");
             }
 
             return doc;

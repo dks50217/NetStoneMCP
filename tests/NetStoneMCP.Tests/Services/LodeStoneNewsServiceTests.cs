@@ -77,8 +77,7 @@ namespace NetStoneMCP.Tests.Services
             var errorClient = new HttpClient(errorHandler);
             var errorService = new LodeStoneNewsService(errorClient);
 
-            var errorRes = await errorService.GetTopics();
-            Assert.IsNull(errorRes, "Should return null on HTTP error without throwing");
+            Assert.ThrowsAsync<UpstreamException>(() => errorService.GetTopics());
         }
 
         [Test]

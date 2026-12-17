@@ -34,9 +34,9 @@ This is a .NET 10 MCP (Model Context Protocol) server that exposes FFXIV Lodesto
 
 ### Tool/Service pattern
 
-Every feature follows the same pattern:
+Every feature follows the same pattern.
 - **`src/Tools/`** — Classes decorated with `[McpServerToolType]`. Each public method decorated with `[McpServerTool]` becomes an MCP-callable tool. Tools receive services via constructor injection and return DTOs.
-- **`src/Services/`** — Interface + implementation pairs registered in `Program.cs`. Services do the actual HTTP calls or library calls. `NetStoneService` is a singleton wrapping the `LodestoneClient` (must be initialized via `InitializeAsync()` on startup). All other HTTP services use `AddHttpClient<>`.
+- **`src/Services/`** — Interface + implementation pairs registered in `Program.cs`. `NetStoneService` shares a lazy `LodestoneClient` and retries after failed initialization. Pass the tool cancellation token through to the service. Use `UpstreamException` to report API failures and preserve empty results for successful searches.
 - **`src/Model/`** — DTO record/class types returned by tools.
 - **`src/Dict/`** — Static lookup dictionaries (e.g., race names, housing data).
 - **`src/Const/`** — Enum-like constant classes.

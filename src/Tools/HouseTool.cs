@@ -43,7 +43,7 @@ namespace NetStoneMCP.Tools
                     string.Equals(w.datacenter_name, world, StringComparison.OrdinalIgnoreCase));
             }
 
-            if (worldItem is null) return null;
+            if (worldItem is null) throw new ModelContextProtocol.McpException("Unknown world or data center. Use get_world to check the names.");
 
             return await _paissaHouseService.GetHouseList(worldItem.id, cancellationToken);
         }

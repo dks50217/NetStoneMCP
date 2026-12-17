@@ -61,6 +61,15 @@ docker compose up -d --build
 | Housing & servers | `get_house_information`, `get_data_center`, `get_world`, `get_ffxiv_cht_lock_server` |
 | News, versions & store | `ffxiv_get_current_maintenance`, `ffxiv_get_topics`, `ffxiv_get_post`, `get_ffxiv_latest_versions`, `get_ffxiv_latest_chn_text_patch`, `get_store_categories`, `get_store_new_product`, `get_store_on_sale_product`, `get_store_product` |
 
+## Tool errors and partial results
+
+An empty search result means the query succeeded with no matches. API failures and timeouts return `isError: true`. If the upstream service sends a `Retry-After` header with HTTP 429, the error includes the suggested delay.
+
+- `get_craft_profit` reports `isPartial`, `warnings`, `failedRecipeLookups` and `unpricedItems`. A missing ingredient price rules out that crafting path. When no complete cost is available, the response omits unit cost, profit and margin. A missing sale price also leaves profit and margin unknown.
+- `get_market_arbitrage` keeps the `structuredContent.result` array and adds `isPartial`, `warnings` and `missingItemIds`. An empty partial result only covers the items that could be compared. If no requested item has comparable data, the tool returns an error.
+
+Each call can make up to 40 requests through the server's registered HTTP clients, including parallel recipe lookups. Item resolution uses one batch lookup for names and at most five fuzzy searches. Use exact English names or numeric IDs for large batches. NetStone initializes on the first Lodestone query and retries on the next query after an initialization failure. NetStone and Octokit manage their own HTTP calls. Cancelling stops the wait for those libraries, though an in-flight request can continue.
+
 ## Configuration
 
 Transport selection uses command-line arguments first, then environment variables, then `appsettings.json` in the working directory. Within each source, `TransportType` takes precedence over `TRANSPORT_TYPE`. Values are case-insensitive. Stdio opens no HTTP listener and sends logs to stderr.
@@ -74,6 +83,7 @@ Transport selection uses command-line arguments first, then environment variable
 | `MCP_CF_ACCESS_TEAM_DOMAIN` | *(none)* | Cloudflare Access team domain, e.g. `https://<team>.cloudflareaccess.com` |
 | `MCP_CF_ACCESS_AUD` | *(none)* | Application Audience (AUD) tag of the Access application |
 | `MCP_RATE_LIMIT_PER_MINUTE` | `60` | Requests per minute per key or user on the external port; over the limit returns 429 |
+| `MCP_TOOL_TIMEOUT_SECONDS` | `30` | Overall timeout per tool call, in seconds (1–3600). Applies to all transports. |
 | `NETSTONE_SSE_URL` | `http://localhost:5000/sse` | SSE endpoint used by the sample clients |
 | `OPENAI_API_KEY` / `OPENAI_MODEL` | — / `gpt-6.2-sol` | For the sample clients |
 | `DISCORD_BOT_KEY` | *(none)* | For the Discord bot |

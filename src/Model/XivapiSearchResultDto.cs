@@ -12,7 +12,7 @@ namespace NetStoneMCP.Model
         [JsonPropertyName("schema")]
         public string Schema { get; set; } = default!;
 
-        [JsonPropertyName("results")]
+        [JsonRequired, JsonPropertyName("results")]
         public List<XivapiResult> Results { get; set; } = new();
     }
 
@@ -77,7 +77,7 @@ namespace NetStoneMCP.Model
         [JsonPropertyName("schema")]
         public string Schema { get; set; } = default!;
 
-        [JsonPropertyName("results")]
+        [JsonRequired, JsonPropertyName("results")]
         public List<XivapiRecipeSearchEntryDto> Results { get; set; } = new();
     }
 

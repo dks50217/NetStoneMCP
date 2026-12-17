@@ -51,7 +51,7 @@ namespace NetStoneMCP.Model
 
     public class UniversalisMultiMarketDto
     {
-        [JsonPropertyName("items")] public Dictionary<string, UniversalisMarketDto> Items { get; set; } = new();
+        [JsonRequired, JsonPropertyName("items")] public Dictionary<string, UniversalisMarketDto> Items { get; set; } = new();
     }
 
     public class UniversalisDataCenter
@@ -69,7 +69,7 @@ namespace NetStoneMCP.Model
     // /aggregated 端點：每個欄位分 world / dc / region 三種範圍，沒資料的範圍不會出現
     public class UniversalisAggregatedDto
     {
-        [JsonPropertyName("results")] public List<UniversalisAggregatedItem> Results { get; set; } = new();
+        [JsonRequired, JsonPropertyName("results")] public List<UniversalisAggregatedItem> Results { get; set; } = new();
     }
 
     public class UniversalisAggregatedItem
@@ -103,6 +103,15 @@ namespace NetStoneMCP.Model
     public class UniversalisAggregatedQuantity
     {
         [JsonPropertyName("quantity")] public double Quantity { get; set; }
+    }
+
+    // Preserve the SDK's structured "result" array while reporting missing comparisons.
+    public sealed record MarketArbitrageResult(List<MarketArbitrageDto> Result, List<int> MissingItemIds)
+    {
+        public bool IsPartial => MissingItemIds.Count > 0;
+        public string[] Warnings => IsPartial
+            ? ["Some items lack home prices or data center listings. Results cover only the remaining items."]
+            : [];
     }
 
     public class MarketArbitrageDto

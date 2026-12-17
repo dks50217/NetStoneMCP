@@ -25,7 +25,7 @@ namespace NetStoneMCP.Tools
             CancellationToken cancellationToken = default
         )
         {
-            return await _netStoneService.GetFCInformation(name, world);
+            return await _netStoneService.GetFCInformation(name, world, cancellationToken);
         }
 
         [McpServerTool(Name = "get_fc_members", Title = "Get Free Company members")]
@@ -36,14 +36,14 @@ namespace NetStoneMCP.Tools
             CancellationToken cancellationToken = default
         )
         {
-            var freeCompany = await _netStoneService.GetFCInformation(name, world);
+            var freeCompany = await _netStoneService.GetFCInformation(name, world, cancellationToken);
 
             if (freeCompany is null) return null;
 
             if (string.IsNullOrEmpty(freeCompany.Id)) return null;
 
             // NetStone 每位成員帶頭像與兩個階級圖示網址，佔 8 成；512 人的部隊原樣回傳約 5.7 萬 token
-            var members = await _netStoneService.GetFCMembers(freeCompany.Id);
+            var members = await _netStoneService.GetFCMembers(freeCompany.Id, cancellationToken);
             return members?.Select(m => new FcMemberDto(m.Name, m.Id, m.Rank, m.FreeCompanyRank)).ToList();
         }
     }

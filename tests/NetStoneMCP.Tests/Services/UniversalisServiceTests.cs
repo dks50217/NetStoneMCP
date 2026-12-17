@@ -77,6 +77,44 @@ namespace NetStoneMCP.Tests.Services
         }
 
         [Test]
+        public async Task GetArbitrageAsync_MissingItemsAreSeparateFromUnprofitableItems()
+        {
+            var (service, _) = CreateRouted(url => url.EndsWith("/worlds") ? """[{"id":1,"name":"Home"}]"""
+                : url.EndsWith("/data-centers") ? """[{"name":"DC","worlds":[1]}]"""
+                : url.Contains("/aggregated/") ? """{"results":[{"itemId":100,"nq":{"averageSalePrice":{"world":{"price":20}}}},{"itemId":101}],"failedItems":[102]}"""
+                : """{"items":{"100":{"itemID":100},"102":{"itemID":102}}}""");
+
+            var report = await service.GetArbitrageAsync("Home", [100, 101, 102]);
+            Assert.IsEmpty(report!.Result);
+            Assert.IsTrue(report.IsPartial);
+            Assert.IsNotEmpty(report.Warnings);
+            CollectionAssert.AreEqual(new[] { 101, 102 }, report.MissingItemIds);
+        }
+
+        [Test]
+        public void GetArbitrageAsync_NoHomePriceDoesNotMeanNoProfit()
+        {
+            var (service, _) = CreateRouted(url => url.EndsWith("/worlds") ? """[{"id":1,"name":"Home"}]"""
+                : url.EndsWith("/data-centers") ? """[{"name":"DC","worlds":[1]}]"""
+                : url.Contains("/aggregated/") ? """{"results":[{"itemId":100,"nq":{}}]}"""
+                : """{"itemID":100,"listings":[]}""");
+
+            var error = Assert.ThrowsAsync<ModelContextProtocol.McpException>(() => service.GetArbitrageAsync("Home", [100]));
+            StringAssert.Contains("no comparable market data", error!.Message);
+        }
+
+        [Test]
+        public void GetArbitrageAsync_ListingFailureIsAnError()
+        {
+            var (service, _) = CreateRouted(url => url.EndsWith("/worlds") ? """[{"id":1,"name":"Home"}]"""
+                : url.EndsWith("/data-centers") ? """[{"name":"DC","worlds":[1]}]"""
+                : url.Contains("/aggregated/") ? """{"results":[{"itemId":100}]}"""
+                : throw new HttpRequestException("offline"));
+
+            Assert.ThrowsAsync<UpstreamException>(() => service.GetArbitrageAsync("Home", [100]));
+        }
+
+        [Test]
         public async Task GetArbitrageAsync_WalksProfitableListingsCappedByHomeSales()
         {
             const string worlds = """[ { "id": 1, "name": "Home" }, { "id": 2, "name": "Cheap" }, { "id": 3, "name": "Pricey" } ]""";
@@ -111,7 +149,9 @@ namespace NetStoneMCP.Tests.Services
                 return url.EndsWith("/worlds") ? worlds : url.EndsWith("/data-centers") ? dataCenters : url.Contains("/aggregated/") ? aggregated : listings;
             });
 
-            var result = await service.GetArbitrageAsync("home", new[] { 100, 102, 103 });
+            var report = await service.GetArbitrageAsync("home", new[] { 100, 102, 103 });
+            Assert.IsFalse(report!.IsPartial);
+            var result = report.Result;
 
             // 世界清單、資料中心清單、aggregated、資料中心掛單各 1 次
             Assert.AreEqual(4, handler.CallCount);

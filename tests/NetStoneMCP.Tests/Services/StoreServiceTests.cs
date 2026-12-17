@@ -106,7 +106,7 @@ namespace NetStoneMCP.Tests.Services
                 urls.Add(url);
                 var body = url.Contains("/categories")
                     ? JsonSerializer.Serialize(new StoreDto { categories = new List<StoreCategory> { new() { id = 1, name = "Costume Set" }, new() { id = 11, name = "Mounts" } } })
-                    : "{}";
+                    : """{"products":[]}""";
                 return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
             });
             var service = new StoreService(new HttpClient(handler), new NullLogger<StoreService>());
@@ -141,16 +141,14 @@ namespace NetStoneMCP.Tests.Services
         }
 
         [Test]
-        public async Task GetStoreNewItem_OnHttpError_ReturnsNullGracefully()
+        public void GetStoreNewItem_OnHttpError_ThrowsUpstreamException()
         {
             var handler = new FakeHttpMessageHandler(new HttpResponseMessage(HttpStatusCode.InternalServerError));
             var client = new HttpClient(handler);
             var logger = new NullLogger<StoreService>();
             var service = new StoreService(client, logger);
 
-            var result = await service.GetStoreNewItem();
-
-            Assert.IsNull(result);
+            Assert.ThrowsAsync<UpstreamException>(() => service.GetStoreNewItem());
         }
     }
 }

@@ -39,6 +39,7 @@ namespace NetStoneMCP.Services
 
         private async Task<IEnumerable<T>?> SearchEndpointAsync<T>(string endpoint, string name, CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var cacheKey = $"Collect_{endpoint}_{name.Trim().ToLowerInvariant()}";
             if (_cache != null && _cache.TryGetValue(cacheKey, out IEnumerable<T>? cached) && cached != null)
             {
@@ -60,12 +61,12 @@ namespace NetStoneMCP.Services
                     return list;
                 }
 
-                return results;
+                throw new InvalidDataException();
             }
-            catch (Exception ex)
+            catch (Exception ex) when (UpstreamException.ShouldWrap(ex, cancellationToken))
             {
                 _logger.LogError(ex, "Failed to search FFXIV Collect endpoint '{Endpoint}' with query '{Query}'", endpoint, name);
-                return null;
+                throw new UpstreamException("FFXIV Collect", ex);
             }
         }
 

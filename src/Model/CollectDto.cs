@@ -9,7 +9,7 @@ namespace NetStoneMCP.Model
         [JsonPropertyName("count")]
         public int Count { get; set; }
 
-        [JsonPropertyName("results")]
+        [JsonRequired, JsonPropertyName("results")]
         public List<T> Results { get; set; } = new();
     }
 
