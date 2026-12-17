@@ -58,7 +58,7 @@ namespace NetStoneClient
             {
                 Name = "NetStoneMCP",
                 Command = "dotnet",
-                Arguments = ["run", "--project", projectPath, "--no-build"],
+                Arguments = ["run", "--project", projectPath, "--no-build", "--", "--TransportType=Stdio"],
             });
 
             var client = await McpClient.CreateAsync(clientTransport);

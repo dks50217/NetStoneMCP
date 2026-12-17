@@ -3,43 +3,45 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using ModelContextProtocol.AspNetCore;
+using NetStoneMCP;
 using NetStoneMCP.Security;
 using NetStoneMCP.Services;
 
-var builder = WebApplication.CreateBuilder(args);
+var transport = TransportSettings.Resolve(args);
+IHostApplicationBuilder builder = transport == TransportMode.Stdio
+    ? Host.CreateApplicationBuilder(args)
+    : WebApplication.CreateBuilder(args);
 
-builder.Configuration
-    .SetBasePath(Directory.GetCurrentDirectory())
-    .AddJsonFile("appsettings.json", optional: true, reloadOnChange: true);
+if (transport == TransportMode.Stdio)
+    builder.Logging.ClearProviders();
 
 builder.Logging.AddConsole(consoleLogOptions =>
 {
-    consoleLogOptions.LogToStandardErrorThreshold = LogLevel.Information;
+    // stdout is reserved for JSON-RPC, even when trace logging is enabled.
+    consoleLogOptions.LogToStandardErrorThreshold = LogLevel.Trace;
 });
 
-var transportType = builder.Configuration["TransportType"];
+var mcpBuilder = builder.Services.AddMcpServer();
 
-var mcpBuilder = builder.Services
-    .AddMcpServer();
-
-if (transportType == "SSE")
+if (transport == TransportMode.Stdio)
 {
-    // SDK 1.0 起舊式 SSE (/sse, /message) 預設關閉；公開 connector、docker 與 sample 都還在用 /sse
-    // ponytail: 舊式 SSE 沒有背壓，靠外部端口的 key 驗證 + rate limit 擋；client 全改用 Streamable HTTP（根路徑 /）後拿掉
-    // 新版預設 stateless，但舊式 SSE 需要 session，維持 0.3 時的有狀態模式（單一實例部署沒差）
-#pragma warning disable MCP9004
-    mcpBuilder.WithHttpTransport(o => { o.Stateless = false; o.EnableLegacySse = true; });
-#pragma warning restore MCP9004
+    mcpBuilder.WithStdioServerTransport();
 }
 else
 {
-    mcpBuilder.WithStdioServerTransport();
+    mcpBuilder.WithHttpTransport(options =>
+    {
+        // Keep sessions for initialize clients and serve 2026-07-28 requests statelessly.
+        options.SessionMode = HttpServerSessionMode.StatefulForInitializeClients;
+#pragma warning disable MCP9004 // Older connectors and the Discord sample still use /sse.
+        options.EnableLegacySse = transport == TransportMode.SSE;
+#pragma warning restore MCP9004
+    });
 }
 
 // 工具輸出只給 LLM 讀，不會嵌進 HTML：
@@ -103,6 +105,14 @@ static async Task InitNetStone(IHost host)
     }
 }
 
+if (builder is HostApplicationBuilder stdioBuilder)
+{
+    var host = stdioBuilder.Build();
+    await InitNetStone(host);
+    await host.RunAsync();
+    return;
+}
+
 // Optional public port for remote connectors (Meta Muse, Claude custom connectors).
 // Requests on this port need a key (MCP_API_KEY or one from MCP_API_KEYS_FILE) or a Cloudflare Access login, and are rate limited per key/user;
 // all other ports keep the original, unauthenticated and unlimited behavior.
@@ -120,29 +130,25 @@ if (hasExternalPort)
     });
 }
 
-var app = builder.Build();
+var app = ((WebApplicationBuilder)builder).Build();
 
 await InitNetStone(app);
 
-if (transportType == "SSE")
+if (hasExternalPort)
 {
-    if (hasExternalPort)
-    {
-        var keys = new ApiKeyStore(
-            builder.Configuration["MCP_API_KEY"],
-            builder.Configuration["MCP_API_KEYS_FILE"],
-            app.Services.GetRequiredService<ILogger<ApiKeyStore>>());
-        var access = new CloudflareAccessValidator(
-            builder.Configuration["MCP_CF_ACCESS_TEAM_DOMAIN"],
-            builder.Configuration["MCP_CF_ACCESS_AUD"],
-            app.Services.GetRequiredService<ILogger<CloudflareAccessValidator>>());
-        app.UseMiddleware<ExternalApiKeyMiddleware>(externalPort, keys, access);
-        app.UseRateLimiter(); // after the key check, so it can partition by key name
-    }
-
-    app.MapMcp();
+    var keys = new ApiKeyStore(
+        builder.Configuration["MCP_API_KEY"],
+        builder.Configuration["MCP_API_KEYS_FILE"],
+        app.Services.GetRequiredService<ILogger<ApiKeyStore>>());
+    var access = new CloudflareAccessValidator(
+        builder.Configuration["MCP_CF_ACCESS_TEAM_DOMAIN"],
+        builder.Configuration["MCP_CF_ACCESS_AUD"],
+        app.Services.GetRequiredService<ILogger<CloudflareAccessValidator>>());
+    app.UseMiddleware<ExternalApiKeyMiddleware>(externalPort, keys, access);
+    app.UseRateLimiter(); // after the key check, so it can partition by key name
 }
 
+app.MapMcp();
 await app.RunAsync();
 
 

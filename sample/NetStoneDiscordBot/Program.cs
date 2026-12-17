@@ -58,7 +58,7 @@ if (transportType == "Stdio")
     {
         Name = "NetStoneMCP",
         Command = "dotnet",
-        Arguments = ["run", "--project", projectPath, "--no-build"],
+        Arguments = ["run", "--project", projectPath, "--no-build", "--", "--TransportType=Stdio"],
     });
 }
 else
