@@ -3,8 +3,7 @@ using Discord.Interactions;
 using Discord.WebSocket;
 using Microsoft.Extensions.AI;
 using ModelContextProtocol.Client;
-using ModelContextProtocol.Protocol.Transport;
-using ModelContextProtocol.Protocol.Types;
+using ModelContextProtocol.Protocol;
 using OpenAI;
 using OpenAI.Chat;
 using System.Net.Http;
@@ -67,14 +66,15 @@ else
     var sseEndpoint = Environment.GetEnvironmentVariable("NETSTONE_SSE_URL") ?? "http://localhost:5000/sse";
     var sseUrl = new Uri(sseEndpoint);
 
-    clientTransport = new SseClientTransport(new SseClientTransportOptions
+    // AutoDetect（預設）：先試 Streamable HTTP，伺服器不支援時退回舊式 SSE，所以舊的 /sse 網址照樣能用
+    clientTransport = new HttpClientTransport(new HttpClientTransportOptions
     {
         Name = "NetStoneMCP",
         Endpoint = sseUrl
     });
 }
 
-var mcpClient = await McpClientFactory.CreateAsync(clientTransport);
+var mcpClient = await McpClient.CreateAsync(clientTransport);
 tools = await mcpClient.ListToolsAsync();
 
 apiKey = Environment.GetEnvironmentVariable("OPENAI_API_KEY") ?? string.Empty;
@@ -82,7 +82,7 @@ botKey = Environment.GetEnvironmentVariable("DISCORD_BOT_KEY") ?? string.Empty;
 
 // ponytail: Responses API — gpt-5.6-sol+ rejects function tools + reasoning on /v1/chat/completions
 #pragma warning disable OPENAI001
-chatClient = new OpenAIClient(apiKey).GetOpenAIResponseClient(model).AsIChatClient()
+chatClient = new OpenAIClient(apiKey).GetResponsesClient().AsIChatClient(model)
                     .AsBuilder().UseFunctionInvocation().Build();
 
 var client = new DiscordSocketClient(new DiscordSocketConfig

@@ -1,8 +1,7 @@
 using MdXaml;
 using Microsoft.Extensions.AI;
 using ModelContextProtocol.Client;
-using ModelContextProtocol.Protocol.Transport;
-using ModelContextProtocol.Protocol.Types;
+using ModelContextProtocol.Protocol;
 using OpenAI;
 using OpenAI.Chat;
 using System.Text;
@@ -62,7 +61,7 @@ namespace NetStoneClient
                 Arguments = ["run", "--project", projectPath, "--no-build"],
             });
 
-            var client = await McpClientFactory.CreateAsync(clientTransport);
+            var client = await McpClient.CreateAsync(clientTransport);
 
             _tools = await client.ListToolsAsync();
 
@@ -76,7 +75,7 @@ namespace NetStoneClient
 
             // ponytail: Responses API — gpt-5.6-sol+ rejects function tools + reasoning on /v1/chat/completions
 #pragma warning disable OPENAI001
-            _chatClient = new OpenAIClient(_apiKey).GetOpenAIResponseClient(_model).AsIChatClient()
+            _chatClient = new OpenAIClient(_apiKey).GetResponsesClient().AsIChatClient(_model)
                                 .AsBuilder().UseFunctionInvocation().Build();
 
             _messages.Add(new(ChatRole.System, "請使用繁體中文回答所有問題。"));
