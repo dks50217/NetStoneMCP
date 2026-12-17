@@ -48,7 +48,7 @@ namespace NetStoneMCP.Tools
         }
 
         [McpServerTool(UseStructuredContent = true, Name = "get_market_arbitrage", Title = "Find cross-world market arbitrage")]
-        [Description("Find FFXIV items worth buying on another world in the same data center and reselling on the user's home world. For each given item (NQ and HQ separately), compares the cheapest listing in the data center against the average sale price on the home world, after 5% sales tax, and returns them sorted by expected daily profit (profit per unit × home-world sales per day), so items that rarely sell rank low. Only profitable rows are returned; an empty list means none are profitable. Pass all candidate items in one call.")]
+        [Description("Find FFXIV items worth buying on another world in the same data center and reselling on the user's home world. For each given item (NQ and HQ separately), compares listings on other worlds in the data center against the average sale price on the home world, after 5% sales tax. Expected daily profit walks the profitable listings from cheapest up, capped at the home world's daily sales, so items that rarely sell or have little stock rank low; profitableUnitsListed is how many units can be bought at a profit. Only profitable rows are returned; an empty list means none are profitable. Pass all candidate items in one call.")]
         public async Task<List<MarketArbitrageDto>> GetMarketArbitrage(
             [Description("The user's home world name (e.g. 'Tonberry'), not a data center. If the user has not said, ask them; never guess.")] string homeWorld,
             [Description("Candidate items, at most 100. Each is an exact English item name or an item ID.")] string[] items,

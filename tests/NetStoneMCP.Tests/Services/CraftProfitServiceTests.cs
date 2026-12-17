@@ -25,7 +25,7 @@ namespace NetStoneMCP.Tests.Services
             public Task<UniversalisMarketDto?> GetMarketAsync(string worldDcOrRegion, int itemId, CancellationToken cancellationToken = default) =>
                 Task.FromResult(markets.GetValueOrDefault(itemId));
             public int BatchCalls { get; private set; }
-            public Task<IReadOnlyDictionary<int, UniversalisMarketDto>> GetMarketsAsync(string worldDcOrRegion, IEnumerable<int> itemIds, CancellationToken cancellationToken = default)
+            public Task<IReadOnlyDictionary<int, UniversalisMarketDto>> GetMarketsAsync(string worldDcOrRegion, IEnumerable<int> itemIds, CancellationToken cancellationToken = default, int listings = 0)
             {
                 BatchCalls++;
                 return Task.FromResult<IReadOnlyDictionary<int, UniversalisMarketDto>>(itemIds.Where(markets.ContainsKey).ToDictionary(id => id, id => markets[id]));

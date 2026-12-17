@@ -54,6 +54,12 @@ namespace NetStoneMCP.Model
         [JsonPropertyName("items")] public Dictionary<string, UniversalisMarketDto> Items { get; set; } = new();
     }
 
+    public class UniversalisDataCenter
+    {
+        [JsonPropertyName("name")] public string Name { get; set; } = "";
+        [JsonPropertyName("worlds")] public List<int> Worlds { get; set; } = new();
+    }
+
     public class UniversalisWorld
     {
         [JsonPropertyName("id")] public int Id { get; set; }
@@ -109,11 +115,13 @@ namespace NetStoneMCP.Model
         public double BuyPrice { get; set; }
         /// <summary>自己伺服器的成交均價（沒有則用最近成交價）</summary>
         public double HomeSellPrice { get; set; }
-        /// <summary>扣 5% 出售稅後的每個利潤</summary>
+        /// <summary>最便宜那筆扣 5% 出售稅後的每個利潤</summary>
         public double ProfitPerUnit { get; set; }
+        /// <summary>資料中心掛單中買了還有賺的總數量（只看最便宜的 20 筆掛單）</summary>
+        public int ProfitableUnitsListed { get; set; }
         /// <summary>自己伺服器每日成交量，太低代表賣不掉</summary>
         public double HomeSalesPerDay { get; set; }
-        /// <summary>每個利潤 × 每日成交量，排序依據</summary>
+        /// <summary>從便宜掛單一路買、一天最多賣出「每日成交量」個的利潤，排序依據</summary>
         public double ExpectedDailyProfit { get; set; }
     }
 }

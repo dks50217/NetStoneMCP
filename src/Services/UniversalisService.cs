@@ -14,8 +14,8 @@ namespace NetStoneMCP.Services
     public interface IUniversalisService
     {
         public Task<UniversalisMarketDto?> GetMarketAsync(string worldDcOrRegion, int itemId, CancellationToken cancellationToken = default);
-        /// <summary>批次查價（不含掛單明細），一次最多 100 個物品一個請求；查不到的物品不會出現在結果裡</summary>
-        public Task<IReadOnlyDictionary<int, UniversalisMarketDto>> GetMarketsAsync(string worldDcOrRegion, IEnumerable<int> itemIds, CancellationToken cancellationToken = default);
+        /// <summary>批次查價，一次最多 100 個物品一個請求；listings = 每個物品附幾筆最便宜掛單（0 = 不附）；查不到的物品不會出現在結果裡</summary>
+        public Task<IReadOnlyDictionary<int, UniversalisMarketDto>> GetMarketsAsync(string worldDcOrRegion, IEnumerable<int> itemIds, CancellationToken cancellationToken = default, int listings = 0);
         /// <summary>從資料中心其他伺服器買進、在自己伺服器賣出的價差，依預估每日利潤排序；homeWorld 不存在時回傳 null</summary>
         public Task<List<MarketArbitrageDto>?> GetArbitrageAsync(string homeWorld, IEnumerable<int> itemIds, int top = 10, CancellationToken cancellationToken = default);
     }
@@ -24,6 +24,8 @@ namespace NetStoneMCP.Services
     {
         private const string EndPoint = "https://universalis.app/api/v2";
         public const int MaxItemsPerRequest = 100;
+        // ponytail: 每個物品只看資料中心最便宜的 20 筆掛單（NQ/HQ 混在一起），更深的庫存不算，可利用數量可能低估
+        private const int ArbitrageListings = 20;
         // ponytail: 雇員出售稅率固定 5%（各城市稅率可能不同）
         internal const double SaleTax = 0.05;
 
@@ -61,15 +63,15 @@ namespace NetStoneMCP.Services
             }
         }
 
-        public async Task<IReadOnlyDictionary<int, UniversalisMarketDto>> GetMarketsAsync(string worldDcOrRegion, IEnumerable<int> itemIds, CancellationToken cancellationToken = default)
+        public async Task<IReadOnlyDictionary<int, UniversalisMarketDto>> GetMarketsAsync(string worldDcOrRegion, IEnumerable<int> itemIds, CancellationToken cancellationToken = default, int listings = 0)
         {
             var scope = worldDcOrRegion.Trim();
             var result = new Dictionary<int, UniversalisMarketDto>();
             var missing = new List<int>();
             foreach (var id in itemIds.Distinct())
             {
-                // 另一組快取 key：批次結果沒有掛單明細，不能拿去回 get_market_price
-                if (_cache != null && _cache.TryGetValue(BatchKey(scope, id), out UniversalisMarketDto? cached) && cached != null) result[id] = cached;
+                // 另一組快取 key：批次結果的掛單筆數不同，不能拿去回 get_market_price
+                if (_cache != null && _cache.TryGetValue(BatchKey(scope, id, listings), out UniversalisMarketDto? cached) && cached != null) result[id] = cached;
                 else missing.Add(id);
             }
 
@@ -77,7 +79,7 @@ namespace NetStoneMCP.Services
             {
                 try
                 {
-                    var url = $"{EndPoint}/{Uri.EscapeDataString(scope)}/{string.Join(',', chunk)}?listings=0&entries=5";
+                    var url = $"{EndPoint}/{Uri.EscapeDataString(scope)}/{string.Join(',', chunk)}?listings={listings}&entries=5";
                     // 只查一個物品時 Universalis 回傳單一物品格式，不是 items 字典
                     var items = chunk.Length == 1
                         ? new[] { await _httpClient.GetFromJsonAsync<UniversalisMarketDto>(url, cancellationToken) }
@@ -85,7 +87,7 @@ namespace NetStoneMCP.Services
                     foreach (var m in items.OfType<UniversalisMarketDto>())
                     {
                         result[m.ItemId] = m;
-                        _cache?.Set(BatchKey(scope, m.ItemId), m, TimeSpan.FromMinutes(5));
+                        _cache?.Set(BatchKey(scope, m.ItemId, listings), m, TimeSpan.FromMinutes(5));
                     }
                 }
                 catch (Exception ex)
@@ -102,13 +104,19 @@ namespace NetStoneMCP.Services
             var home = worlds.FirstOrDefault(w => string.Equals(w.Value, homeWorld.Trim(), StringComparison.OrdinalIgnoreCase));
             if (home.Value is null) return null;
 
+            var dataCenter = (await GetDataCentersAsync(cancellationToken)).FirstOrDefault(dc => dc.Worlds.Contains(home.Key))?.Name;
+            if (dataCenter is null) return null;
+
             var ids = itemIds.Distinct().Take(MaxItemsPerRequest).ToList();
             if (ids.Count == 0) return new();
             try
             {
+                // 自己伺服器的成交均價與每日成交量（aggregated），加上資料中心最便宜的掛單與數量（一般市場端點）
                 var url = $"{EndPoint}/aggregated/{Uri.EscapeDataString(home.Value)}/{string.Join(',', ids)}";
-                var response = await _httpClient.GetFromJsonAsync<UniversalisAggregatedDto>(url, cancellationToken);
-                return ComputeArbitrage(response?.Results ?? new(), home.Key, worlds, top);
+                var aggregatedTask = _httpClient.GetFromJsonAsync<UniversalisAggregatedDto>(url, cancellationToken);
+                var listingsTask = GetMarketsAsync(dataCenter, ids, cancellationToken, ArbitrageListings);
+                var response = await aggregatedTask;
+                return ComputeArbitrage(response?.Results ?? new(), await listingsTask, home.Value, top);
             }
             catch (Exception ex)
             {
@@ -117,35 +125,73 @@ namespace NetStoneMCP.Services
             }
         }
 
-        /// <summary>買價 = 資料中心最低掛單（不在自己伺服器）；賣價 = 自己伺服器成交均價，沒有則用最近成交價；扣 5% 稅</summary>
-        internal static List<MarketArbitrageDto> ComputeArbitrage(IEnumerable<UniversalisAggregatedItem> items, int homeWorldId, IReadOnlyDictionary<int, string> worlds, int top)
+        /// <summary>
+        /// 賣價 = 自己伺服器成交均價（沒有則用最近成交價），扣 5% 稅。
+        /// 買進 = 資料中心其他伺服器的掛單由便宜往貴，只算買了還有賺的；
+        /// 每日利潤 = 這些掛單一路買下去的利潤，但一天最多只算自己伺服器每日成交量那麼多個（賣不掉的不算）。
+        /// </summary>
+        internal static List<MarketArbitrageDto> ComputeArbitrage(IEnumerable<UniversalisAggregatedItem> items, IReadOnlyDictionary<int, UniversalisMarketDto> dcListings, string homeWorld, int top)
         {
             var rows = new List<MarketArbitrageDto>();
             foreach (var item in items)
             {
+                var listings = dcListings.GetValueOrDefault(item.ItemId)?.CheapestListings ?? new();
                 foreach (var (hq, q) in new[] { (false, item.Nq), (true, item.Hq) })
                 {
-                    var buy = q?.MinListing?.Dc;
                     var sell = q?.AverageSalePrice?.World?.Price ?? q?.RecentPurchase?.World?.Price;
-                    if (buy is null || sell is null || buy.WorldId is null || buy.WorldId == homeWorldId) continue;
+                    if (sell is null) continue;
+                    var sellNet = sell.Value * (1 - SaleTax);
 
-                    var profit = sell.Value * (1 - SaleTax) - buy.Price;
-                    if (profit <= 0) continue;
+                    var profitable = listings
+                        .Where(l => l.Hq == hq && l.PricePerUnit < sellNet && !string.Equals(l.WorldName, homeWorld, StringComparison.OrdinalIgnoreCase))
+                        .OrderBy(l => l.PricePerUnit)
+                        .ToList();
+                    if (profitable.Count == 0) continue;
+
+                    var salesPerDay = q!.DailySaleVelocity?.World?.Quantity ?? 0;
+                    double remaining = salesPerDay, dailyProfit = 0;
+                    foreach (var l in profitable)
+                    {
+                        var take = Math.Min(l.Quantity, remaining);
+                        dailyProfit += take * (sellNet - l.PricePerUnit);
+                        remaining -= take;
+                        if (remaining <= 0) break;
+                    }
+
+                    var cheapest = profitable[0];
                     rows.Add(new MarketArbitrageDto
                     {
                         ItemId = item.ItemId,
                         Hq = hq,
-                        BuyWorld = worlds.GetValueOrDefault(buy.WorldId.Value, buy.WorldId.Value.ToString()),
-                        BuyPrice = buy.Price,
+                        BuyWorld = cheapest.WorldName ?? "",
+                        BuyPrice = cheapest.PricePerUnit,
                         HomeSellPrice = Math.Round(sell.Value, 0),
-                        ProfitPerUnit = Math.Round(profit, 0),
-                        HomeSalesPerDay = Math.Round(q!.DailySaleVelocity?.World?.Quantity ?? 0, 1),
+                        ProfitPerUnit = Math.Round(sellNet - cheapest.PricePerUnit, 0),
+                        ProfitableUnitsListed = profitable.Sum(l => l.Quantity),
+                        HomeSalesPerDay = Math.Round(salesPerDay, 1),
+                        ExpectedDailyProfit = Math.Round(dailyProfit, 0),
                     });
-                    rows[^1].ExpectedDailyProfit = Math.Round(rows[^1].ProfitPerUnit * rows[^1].HomeSalesPerDay, 0);
                 }
             }
-            // 價差大但賣不掉沒有意義，先依「每個利潤 × 每日成交量」排
             return rows.OrderByDescending(r => r.ExpectedDailyProfit).ThenByDescending(r => r.ProfitPerUnit).Take(top).ToList();
+        }
+
+        private async Task<List<UniversalisDataCenter>> GetDataCentersAsync(CancellationToken cancellationToken)
+        {
+            const string cacheKey = "Universalis_DataCenters";
+            if (_cache != null && _cache.TryGetValue(cacheKey, out List<UniversalisDataCenter>? cached) && cached != null)
+                return cached;
+            try
+            {
+                var dcs = await _httpClient.GetFromJsonAsync<List<UniversalisDataCenter>>($"{EndPoint}/data-centers", cancellationToken) ?? new();
+                _cache?.Set(cacheKey, dcs, TimeSpan.FromDays(1));
+                return dcs;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error fetching Universalis data center list");
+                return new();
+            }
         }
 
         private async Task<IReadOnlyDictionary<int, string>> GetWorldsAsync(CancellationToken cancellationToken)
@@ -167,6 +213,6 @@ namespace NetStoneMCP.Services
             }
         }
 
-        private static string BatchKey(string scope, int id) => $"UniversalisBatch_{scope.ToLowerInvariant()}_{id}";
+        private static string BatchKey(string scope, int id, int listings) => $"UniversalisBatch_{scope.ToLowerInvariant()}_{id}_{listings}";
     }
 }

@@ -77,38 +77,59 @@ namespace NetStoneMCP.Tests.Services
         }
 
         [Test]
-        public async Task GetArbitrageAsync_BuysElsewhereSellsHomeAfterTax()
+        public async Task GetArbitrageAsync_WalksProfitableListingsCappedByHomeSales()
         {
-            const string worlds = """[ { "id": 1, "name": "Home" }, { "id": 2, "name": "Cheap" } ]""";
+            const string worlds = """[ { "id": 1, "name": "Home" }, { "id": 2, "name": "Cheap" }, { "id": 3, "name": "Pricey" } ]""";
+            const string dataCenters = """[ { "name": "Other", "worlds": [9] }, { "name": "Test", "worlds": [1, 2, 3] } ]""";
             const string aggregated = """
                 { "results": [
                   { "itemId": 100,
-                    "nq": { "minListing": { "dc": { "price": 50, "worldId": 2 } }, "averageSalePrice": { "world": { "price": 200 } }, "dailySaleVelocity": { "world": { "quantity": 3 } } },
-                    "hq": { "minListing": { "dc": { "price": 500, "worldId": 2 } }, "averageSalePrice": { "world": { "price": 400 } } } },
-                  { "itemId": 101,
-                    "nq": { "minListing": { "dc": { "price": 10, "worldId": 1 } }, "averageSalePrice": { "world": { "price": 999 } } } },
+                    "nq": { "averageSalePrice": { "world": { "price": 200 } }, "dailySaleVelocity": { "world": { "quantity": 3 } } },
+                    "hq": { "averageSalePrice": { "world": { "price": 400 } } } },
                   { "itemId": 102,
-                    "nq": { "minListing": { "dc": { "price": 10, "worldId": 2 } }, "recentPurchase": { "world": { "price": 100 } }, "dailySaleVelocity": { "world": { "quantity": 10 } } } },
+                    "nq": { "recentPurchase": { "world": { "price": 100 } }, "dailySaleVelocity": { "world": { "quantity": 10 } } } },
                   { "itemId": 103,
-                    "nq": { "minListing": { "dc": { "price": 10, "worldId": 2 } }, "averageSalePrice": { "world": { "price": 5000 } } } }
+                    "nq": { "averageSalePrice": { "world": { "price": 5000 } } } }
                 ], "failedItems": [] }
                 """;
-            var (service, handler) = CreateRouted(url => url.EndsWith("/worlds") ? worlds : aggregated);
+            const string listings = """
+                { "items": {
+                  "100": { "itemID": 100, "listings": [
+                    { "pricePerUnit": 10, "quantity": 99, "hq": false, "worldName": "Home" },
+                    { "pricePerUnit": 50, "quantity": 1, "hq": false, "worldName": "Cheap" },
+                    { "pricePerUnit": 100, "quantity": 5, "hq": false, "worldName": "Pricey" },
+                    { "pricePerUnit": 195, "quantity": 9, "hq": false, "worldName": "Pricey" },
+                    { "pricePerUnit": 500, "quantity": 1, "hq": true, "worldName": "Cheap" } ] },
+                  "102": { "itemID": 102, "listings": [ { "pricePerUnit": 10, "quantity": 2, "hq": false, "worldName": "Cheap" } ] },
+                  "103": { "itemID": 103, "listings": [ { "pricePerUnit": 10, "quantity": 5, "hq": false, "worldName": "Cheap" } ] }
+                } }
+                """;
+            var urls = new List<string>();
+            var (service, handler) = CreateRouted(url =>
+            {
+                urls.Add(url);
+                return url.EndsWith("/worlds") ? worlds : url.EndsWith("/data-centers") ? dataCenters : url.Contains("/aggregated/") ? aggregated : listings;
+            });
 
-            var result = await service.GetArbitrageAsync("home", new[] { 100, 101, 102, 103 });
+            var result = await service.GetArbitrageAsync("home", new[] { 100, 102, 103 });
 
-            Assert.AreEqual(2, handler.CallCount); // 世界清單 + 一次 aggregated
+            // 世界清單、資料中心清單、aggregated、資料中心掛單各 1 次
+            Assert.AreEqual(4, handler.CallCount);
+            StringAssert.Contains("/Test/100,102,103?listings=20", urls.Single(u => !u.EndsWith("/worlds") && !u.EndsWith("/data-centers") && !u.Contains("/aggregated/")));
             Assert.IsNotNull(result);
-            // 102 NQ 沒成交均價改用最近成交：(100×0.95−10)=85/個 × 10/天 = 850/天
-            // 100 NQ: (200×0.95−50)=140/個 × 3/天 = 420/天
-            // 103 價差最大 (4740/個) 但沒有成交量 → 排最後
-            // 100 HQ 賠錢、101 最低價就在自己伺服器 → 都排除
-            Assert.AreEqual(new[] { 102, 100, 103 }, result!.Select(r => r.ItemId).ToArray());
-            Assert.AreEqual(85, result[0].ProfitPerUnit);
-            Assert.AreEqual(850, result[0].ExpectedDailyProfit);
-            Assert.AreEqual(140, result[1].ProfitPerUnit);
-            Assert.AreEqual("Cheap", result[1].BuyWorld);
-            Assert.AreEqual(3, result[1].HomeSalesPerDay);
+            // 100 NQ：賣價 200×0.95=190；自己伺服器的掛單、190 以上的掛單不算
+            //   每日賣 3 個：Cheap 1 個賺 140 + Pricey 2 個各賺 90 = 320
+            // 102 NQ：沒有成交均價改用最近成交 100 → 95；每日能賣 10 個但只掛 2 個 → 2×85 = 170
+            // 103 NQ：每個賺 4740 但沒有成交量 → 0，排最後
+            // 100 HQ：最便宜 500 > 400×0.95 → 排除
+            Assert.AreEqual(new[] { 100, 102, 103 }, result!.Select(r => r.ItemId).ToArray());
+            Assert.AreEqual(320, result[0].ExpectedDailyProfit);
+            Assert.AreEqual(140, result[0].ProfitPerUnit);
+            Assert.AreEqual("Cheap", result[0].BuyWorld);
+            Assert.AreEqual(6, result[0].ProfitableUnitsListed);
+            Assert.AreEqual(170, result[1].ExpectedDailyProfit);
+            Assert.AreEqual(2, result[1].ProfitableUnitsListed);
+            Assert.AreEqual(0, result[2].ExpectedDailyProfit);
             Assert.AreEqual(4740, result[2].ProfitPerUnit);
 
             Assert.IsNull(await service.GetArbitrageAsync("Nowhere", new[] { 100 }));
