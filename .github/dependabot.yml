@@ -1,0 +1,17 @@
+version: 2
+updates:
+  # NuGet：src、tests、sample 底下所有專案
+  - package-ecosystem: nuget
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      # 小版本合成一個 PR，避免每週一堆 PR；大版本（可能有破壞性變更）各自一個 PR
+      minor-and-patch:
+        update-types: [minor, patch]
+
+  # CI 用的 actions/checkout、actions/setup-dotnet
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
