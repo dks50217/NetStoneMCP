@@ -14,11 +14,12 @@ namespace NetStoneMCP.Tools
         private readonly INetStoneService _netStoneService = netStone;
         private readonly ILogger<LinkshellTool> _logger = logger;
 
-        [McpServerTool(Name = "get_crossworld_linkshell_information", Title = "Get Cross-World Linkshell information")]
-        [Description("Get FFXIV Cross-World Linkshell (CWLS) profile and member list by CWLS name and data center.")]
+        [McpServerTool(Name = "get_crossworld_linkshell_information", Title = "Cross-world linkshell",
+            ReadOnly = true, Destructive = false, OpenWorld = true)]
+        [Description("Find a cross-world linkshell (CWLS) and its members by data center.")]
         public async Task<LodestoneCrossworldLinkshell?> GetCrossworldLinkshellInformation(
-            [Description("The cross world linkshell name.")] string name,
-            [Description("The data center name (e.g. 'Elemental', 'Mana', 'Aether').")] string dataCenter,
+            [Description("Linkshell name.")] string name,
+            [Description("Data center, e.g. Mana.")] string dataCenter,
             CancellationToken cancellationToken = default
         )
         {
@@ -31,11 +32,12 @@ namespace NetStoneMCP.Tools
             return await _netStoneService.GetCrossworldLinkshell(linkshell.Id, cancellationToken);
         }
 
-        [McpServerTool(Name = "get_linkshell_information", Title = "Get Linkshell information")]
-        [Description("Get FFXIV Linkshell (LS) profile and member list by linkshell name and server / data center.")]
+        [McpServerTool(Name = "get_linkshell_information", Title = "Linkshell",
+            ReadOnly = true, Destructive = false, OpenWorld = true)]
+        [Description("Look up a linkshell (LS) and its members.")]
         public async Task<LodestoneLinkshell?> GetLinkshellInformation(
-            [Description("The linkshell name.")] string name,
-            [Description("The world / server or data center name (e.g. 'Tonberry', 'Elemental').")] string world,
+            [Description("Linkshell name.")] string name,
+            [Description("World or data center.")] string world,
             CancellationToken cancellationToken = default
         )
         {

@@ -61,6 +61,15 @@ docker compose up -d --build
 | Housing & servers | `get_house_information`, `get_data_center`, `get_world`, `get_ffxiv_cht_lock_server` |
 | News, versions & store | `ffxiv_get_current_maintenance`, `ffxiv_get_topics`, `ffxiv_get_post`, `get_ffxiv_latest_versions`, `get_ffxiv_latest_chn_text_patch`, `get_store_categories`, `get_store_new_product`, `get_store_on_sale_product`, `get_store_product` |
 
+### Calling tools
+
+All tools advertise read-only access to external data. The server sends shared guidance through `initialize` and `server/discover`. Use `tools/list` for parameter names, allowed values and defaults.
+
+- Supply an exact English name or a numeric ID **as a string** to market tools. For `get_item_recipes`, supply a positive integer ID.
+- `get_market_arbitrage` accepts 1–100 items and a home world. Its `top` parameter accepts 1–200 rows (default 10) because each item can produce an NQ and an HQ row.
+- Store product tools accept a `limit` of 1–50 (default 10). Out-of-range values now return a tool error instead of being clamped.
+- `search_ffxiv_collectable` lists canonical categories in its schema and still accepts existing aliases. For collectables and achievements, pass `"name": ""` for a count only. A named search returns the total and up to 20 matches.
+
 ## Tool errors and partial results
 
 An empty search result means the query succeeded with no matches. API failures and timeouts return `isError: true`. If the upstream service sends a `Retry-After` header with HTTP 429, the error includes the suggested delay.

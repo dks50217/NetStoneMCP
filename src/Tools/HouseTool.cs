@@ -19,11 +19,12 @@ namespace NetStoneMCP.Tools
         private readonly IPaissaHouseService _paissaHouseService = paissaHouseService;
         private readonly ILogger<HouseTool> _logger = logger;
 
-        [McpServerTool(Name = "get_house_information", Title = "Get available housing plots")]
-        [Description("Get purchasable housing plot information for a specific FFXIV world / server (e.g. Tonberry, Bahamut). Returns plot area, district, size, price, and lottery entries.")]
+        [McpServerTool(Name = "get_house_information", Title = "Housing plots",
+            ReadOnly = true, Destructive = false, OpenWorld = true)]
+        [Description("Find available FFXIV plots with district, ward, plot, size, price and lottery entries.")]
         public async Task<IEnumerable<PaissaHouseDto>?> GetHouseInformation(
-            [Description("The world / server name (e.g. 'Tonberry', 'Bahamut', 'Carbuncle').")] string world,
-            [Description("The data center name (e.g. 'Elemental', 'Gaia', 'Mana', 'Aether'). Optional.")] string? dataCenter = null,
+            [Description("World, e.g. Tonberry.")] string world,
+            [Description("Data center, e.g. Elemental.")] string? dataCenter = null,
             CancellationToken cancellationToken = default
         )
         {

@@ -40,6 +40,8 @@ public class ToolReliabilityTests
         {
             count();
             var uri = request.RequestUri!;
+            if (uri.Host == "ffxivcollect.com" && uri.AbsolutePath == "/api/fashions")
+                return new(HttpStatusCode.OK) { Content = new StringContent("""{"results":[{"name":"Parasol"}]}""") };
             if (uri.Host == "v2.xivapi.com")
             {
                 if (uri.Query.Contains("ItemResult=1200"))
@@ -115,6 +117,41 @@ public class ToolReliabilityTests
         Assert.IsTrue(result.GetProperty("isError").GetBoolean(), result.ToString());
         StringAssert.Contains(expected, result.GetProperty("content")[0].GetProperty("text").GetString());
         StringAssert.DoesNotContain("private upstream details", result.ToString());
+    }
+
+    [TestCase("get_item_recipes", """{"id":0}""", "positive item ID")]
+    [TestCase("get_store_new_product", """{"limit":0}""", "limit")]
+    [TestCase("get_store_on_sale_product", """{"limit":51}""", "limit")]
+    [TestCase("get_store_product", """{"name":"Mounts","limit":-1}""", "limit")]
+    [TestCase("get_market_arbitrage", """{"homeWorld":"Mana","items":[]}""", "1 to 100")]
+    [TestCase("get_market_arbitrage", """{"homeWorld":"Tonberry","items":["Potion"],"top":201}""", "top")]
+    [TestCase("get_market_arbitrage", """{"homeWorld":"Tonberry","items":["Potion"," "]}""", "Each item")]
+    [TestCase("get_market_price", """{"worldOrDataCenter":" ","item":"Potion"}""", "world")]
+    [TestCase("get_craft_profit", """{"worldOrDataCenter":"Mana","item":"-1"}""", "positive item ID")]
+    [TestCase("search_ffxiv_collectable", """{"category":"unknown","name":""}""", "Unknown category")]
+    public async Task InvalidArgumentsFailBeforeAnyUpstreamRequest(string tool, string json, string expected)
+    {
+        var before = _requests;
+        AssertToolError(await Call(tool, JsonSerializer.Deserialize<JsonElement>(json)), expected);
+        Assert.AreEqual(before, _requests);
+    }
+
+    [Test]
+    public async Task ArbitrageRejectsOversizedBatchBeforeResolvingNames()
+    {
+        var before = _requests;
+        var items = Enumerable.Repeat("Potion", 101).ToArray();
+        AssertToolError(await Call("get_market_arbitrage", new { homeWorld = "Tonberry", items }), "1 to 100");
+        Assert.AreEqual(before, _requests);
+    }
+
+    [Test]
+    public async Task CollectableAliasAndEmptyNameStillReturnCountOnly()
+    {
+        var result = await Call("search_ffxiv_collectable", new { category = "accessory", name = "" });
+        var page = JsonSerializer.Deserialize<JsonElement>(result.GetProperty("content")[0].GetProperty("text").GetString()!);
+        Assert.AreEqual(1, page.GetProperty("total").GetInt32());
+        Assert.AreEqual(0, page.GetProperty("results").GetArrayLength());
     }
 
     [TestCase("101", "Universalis is temporarily unavailable")]
