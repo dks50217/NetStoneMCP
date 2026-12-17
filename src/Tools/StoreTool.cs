@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using Microsoft.Extensions.Logging;
 using ModelContextProtocol.Server;
 using NetStoneMCP.Model;
@@ -13,39 +14,53 @@ namespace NetStoneMCP.Tools
     {
         private readonly IStoreService _storeService = storeService;
         private readonly ILogger<StoreTool> _logger = logger;
+        private const string LimitDescription = "Product limit. Check hasMore for additional products.";
 
-        [McpServerTool(Name = "get_store_categories", Title = "Get FFXIV store categories")]
-        [Description("Get all product categories available in the FFXIV Online Store.")]
+        private static void ValidateLimit(int limit)
+        {
+            if (limit is < 1 or > StoreService.MaxProducts)
+                throw new ModelContextProtocol.McpException($"limit must be between 1 and {StoreService.MaxProducts}.");
+        }
+
+        [McpServerTool(Name = "get_store_categories", Title = "Store categories",
+            ReadOnly = true, Destructive = false, OpenWorld = true)]
+        [Description("List FFXIV Online Store categories for get_store_product.")]
         public async Task<IEnumerable<StoreCategory>?> GetStoreCategories(CancellationToken cancellationToken = default)
         {
             return await _storeService.GetStoreCategories(cancellationToken);
         }
 
-        [McpServerTool(Name = "get_store_new_product", Title = "Get FFXIV store new products")]
-        [Description("Get newly released items and products in the FFXIV Online Store.")]
+        [McpServerTool(Name = "get_store_new_product", Title = "New products",
+            ReadOnly = true, Destructive = false, OpenWorld = true)]
+        [Description("List new FFXIV Online Store products.")]
         public async Task<StoreProductDto?> GetStoreNewItem(
-            [Description("How many products to return (1-50, default 10). The result's hasMore tells whether more exist.")] int limit = 10,
+            [Range(1, StoreService.MaxProducts), Description(LimitDescription)] int limit = 10,
             CancellationToken cancellationToken = default)
         {
+            ValidateLimit(limit);
             return await _storeService.GetStoreNewItem(limit, cancellationToken);
         }
 
-        [McpServerTool(Name = "get_store_on_sale_product", Title = "Get FFXIV store on sale products")]
-        [Description("Get items and products currently on discount/sale in the FFXIV Online Store.")]
+        [McpServerTool(Name = "get_store_on_sale_product", Title = "Store sales",
+            ReadOnly = true, Destructive = false, OpenWorld = true)]
+        [Description("List discounted FFXIV Online Store products.")]
         public async Task<StoreProductDto?> GetStoreOnSaleNewItem(
-            [Description("How many products to return (1-50, default 10). The result's hasMore tells whether more exist.")] int limit = 10,
+            [Range(1, StoreService.MaxProducts), Description(LimitDescription)] int limit = 10,
             CancellationToken cancellationToken = default)
         {
+            ValidateLimit(limit);
             return await _storeService.GetStoreOnSaleItem(limit, cancellationToken);
         }
 
-        [McpServerTool(Name = "get_store_product", Title = "Get FFXIV store products by category name")]
-        [Description("Get FFXIV Online Store products under a specific category (e.g. 'Mounts', 'Minions', 'Costumes').")]
+        [McpServerTool(Name = "get_store_product", Title = "Store products",
+            ReadOnly = true, Destructive = false, OpenWorld = true)]
+        [Description("List FFXIV Online Store products by category.")]
         public async Task<StoreProductDto?> GetStoreProduct(
-            [Description("The store category name (e.g. 'Mounts', 'Minions', 'Costumes').")] string name,
-            [Description("How many products to return (1-50, default 10). The result's hasMore tells whether more exist.")] int limit = 10,
+            [Description("Category from get_store_categories.")] string name,
+            [Range(1, StoreService.MaxProducts), Description(LimitDescription)] int limit = 10,
             CancellationToken cancellationToken = default)
         {
+            ValidateLimit(limit);
             return await _storeService.GetStoreProduct(name, limit, cancellationToken)
                 ?? throw new ModelContextProtocol.McpException("Unknown category. Use get_store_categories to check the name.");
         }

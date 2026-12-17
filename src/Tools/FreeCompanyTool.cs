@@ -17,22 +17,24 @@ namespace NetStoneMCP.Tools
         private readonly INetStoneService _netStoneService = netStone;
         private readonly ILogger<FreeCompanyTool> _logger = logger;
 
-        [McpServerTool(Name = "get_fc_information", Title = "Get Free Company information")]
-        [Description("Get FFXIV Free Company (FC) summary information by company name and world/server.")]
+        [McpServerTool(Name = "get_fc_information", Title = "Free Company",
+            ReadOnly = true, Destructive = false, OpenWorld = true)]
+        [Description("Find a Free Company (FC) by name and world.")]
         public async Task<FreeCompanySearchEntry?> GetFCInformation(
-            [Description("The free company name.")] string name,
-            [Description("The world / server name (e.g. 'Bahamut', 'Tonberry').")] string world,
+            [Description("Free Company name.")] string name,
+            [Description("World, e.g. Bahamut.")] string world,
             CancellationToken cancellationToken = default
         )
         {
             return await _netStoneService.GetFCInformation(name, world, cancellationToken);
         }
 
-        [McpServerTool(Name = "get_fc_members", Title = "Get Free Company members")]
-        [Description("Get members of an FFXIV Free Company (FC) by company name and world/server: name, character ID (for get_player_info), Grand Company rank and FC rank.")]
+        [McpServerTool(Name = "get_fc_members", Title = "FC members",
+            ReadOnly = true, Destructive = false, OpenWorld = true)]
+        [Description("List FC members with names, character IDs and both Grand Company and FC ranks.")]
         public async Task<IEnumerable<FcMemberDto>?> GetFCMembers(
-            [Description("The free company name.")] string name,
-            [Description("The world / server name (e.g. 'Bahamut', 'Tonberry').")] string world,
+            [Description("Free Company name.")] string name,
+            [Description("World, e.g. Bahamut.")] string world,
             CancellationToken cancellationToken = default
         )
         {

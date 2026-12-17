@@ -22,6 +22,7 @@ namespace NetStoneMCP.Services
 
     public class StoreService : IStoreService
     {
+        public const int MaxProducts = 50;
         private readonly HttpClient _httpClient;
         private readonly ILogger<StoreService> _logger;
         private readonly IMemoryCache? _cache;
@@ -75,7 +76,7 @@ namespace NetStoneMCP.Services
         public async Task<StoreProductDto?> GetStoreNewItem(int limit = 5, CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var clampedLimit = Math.Clamp(limit, 1, 50);
+            var clampedLimit = Math.Clamp(limit, 1, MaxProducts);
             var requestUri = $"{_endPoint}/products/?lang={CurrentCulture}&currency=USD&limit={clampedLimit}&offset={Offset}&filters={StoreFilterTypes.NEW}";
             _logger.LogInformation("Calling GetStoreNewItem with URI: {RequestUri}", requestUri);
 
@@ -101,7 +102,7 @@ namespace NetStoneMCP.Services
         public async Task<StoreProductDto?> GetStoreOnSaleItem(int limit = 5, CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var clampedLimit = Math.Clamp(limit, 1, 50);
+            var clampedLimit = Math.Clamp(limit, 1, MaxProducts);
             var requestUri = $"{_endPoint}/products/?lang={CurrentCulture}&currency=USD&limit={clampedLimit}&offset={Offset}&filters={StoreFilterTypes.ON_SALE}";
             _logger.LogInformation("Calling GetStoreOnSaleItem with URI: {RequestUri}", requestUri);
 
@@ -136,7 +137,7 @@ namespace NetStoneMCP.Services
                 return null;
             }
 
-            var clampedLimit = Math.Clamp(limit, 1, 50);
+            var clampedLimit = Math.Clamp(limit, 1, MaxProducts);
             var requestUri = $"{_endPoint}/products/?lang={CurrentCulture}&currency=USD&limit={clampedLimit}&offset={Offset}&categoryId={category.id}";  // 必須是 categoryId（小寫 d）；API 會默默忽略不認得的參數，回傳預設的新品清單
             _logger.LogInformation("Calling GetStoreProduct with URI: {RequestUri}", requestUri);
 

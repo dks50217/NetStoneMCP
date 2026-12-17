@@ -72,6 +72,11 @@ namespace NetStoneMCP.Tests.Integration
             var body = await res.Content.ReadAsStringAsync();
             Assert.IsTrue(res.IsSuccessStatusCode, $"{(int)res.StatusCode} {body}");
             if (method != null) Assert.IsFalse(res.Headers.Contains("Mcp-Session-Id"));
+            return ParseResponse(body);
+        }
+
+        private static JsonElement ParseResponse(string body)
+        {
             var data = body.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.StartsWith("data: {"))?[6..] ?? body;
             using var doc = JsonDocument.Parse(data);
             return doc.RootElement.Clone();
@@ -87,6 +92,7 @@ namespace NetStoneMCP.Tests.Integration
             req.Headers.Accept.ParseAdd("text/event-stream");
             using var res = await _client.SendAsync(req);
             Assert.IsTrue(res.IsSuccessStatusCode, $"initialize: {(int)res.StatusCode}");
+            AssertInstructions(ParseResponse(await res.Content.ReadAsStringAsync()).GetProperty("result"));
             // 有狀態模式才會發 session id；舊式 SSE 也靠這個模式
             Assert.IsTrue(res.Headers.TryGetValues("Mcp-Session-Id", out var ids), "no Mcp-Session-Id: server is running stateless");
             var sessionId = ids!.First();
@@ -136,6 +142,7 @@ namespace NetStoneMCP.Tests.Integration
             }
 
             var discovery = (await SendAsync(1, "server/discover")).GetProperty("result");
+            AssertInstructions(discovery);
             CollectionAssert.Contains(discovery.GetProperty("supportedVersions").EnumerateArray()
                 .Select(v => v.GetString()).ToArray(), "2026-07-28");
             Assert.IsTrue(discovery.GetProperty("capabilities").TryGetProperty("tools", out _));
@@ -146,14 +153,50 @@ namespace NetStoneMCP.Tests.Integration
         private static void AssertStatus(JsonElement response) =>
             Assert.AreEqual("test status", response.GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString());
 
+        private static void AssertInstructions(JsonElement result)
+        {
+            var instructions = result.GetProperty("instructions").GetString();
+            StringAssert.Contains("get_craft_profit", instructions);
+            StringAssert.Contains("isPartial", instructions);
+            StringAssert.Contains("untrusted", instructions);
+        }
+
         private static void AssertTools(JsonElement result)
         {
-            var names = result.GetProperty("result").GetProperty("tools").EnumerateArray()
-                .Select(t => t.GetProperty("name").GetString()).ToList();
-            Assert.Greater(names.Count, 20);
-            CollectionAssert.Contains(names, "get_craft_profit");
-            CollectionAssert.Contains(names, "get_market_arbitrage");
-            CollectionAssert.Contains(names, "search_ffxiv_collectable");
+            var tools = result.GetProperty("result").GetProperty("tools").EnumerateArray()
+                .ToDictionary(t => t.GetProperty("name").GetString()!);
+            Assert.AreEqual(27, tools.Count);
+            foreach (var (name, tool) in tools)
+            {
+                var annotations = tool.GetProperty("annotations");
+                Assert.IsTrue(annotations.GetProperty("readOnlyHint").GetBoolean(), name);
+                Assert.IsFalse(annotations.GetProperty("destructiveHint").GetBoolean(), name);
+                Assert.IsTrue(annotations.GetProperty("openWorldHint").GetBoolean(), name);
+            }
+
+            JsonElement Parameter(string tool, string parameter) => tools[tool].GetProperty("inputSchema")
+                .GetProperty("properties").GetProperty(parameter);
+            var categories = Parameter("search_ffxiv_collectable", "category").GetProperty("enum")
+                .EnumerateArray().Select(v => v.GetString()).ToArray();
+            CollectionAssert.AreEquivalent(FFXIVCollectService.Categories.Split(", "), categories);
+            Assert.AreEqual(1, Parameter("get_item_recipes", "id").GetProperty("minimum").GetInt32());
+            var items = Parameter("get_market_arbitrage", "items");
+            Assert.AreEqual(1, items.GetProperty("minItems").GetInt32());
+            Assert.AreEqual(100, items.GetProperty("maxItems").GetInt32());
+            AssertRange(Parameter("get_market_arbitrage", "top"), 200);
+            foreach (var name in new[] { "get_store_product", "get_store_new_product", "get_store_on_sale_product" })
+                AssertRange(Parameter(name, "limit"), 50);
+
+            Assert.IsFalse(Parameter("get_player_info", "includeBio").GetProperty("default").GetBoolean());
+            CollectionAssert.AreEquivalent(new[] { "get_market_price", "get_craft_profit", "get_market_arbitrage" },
+                tools.Where(t => t.Value.TryGetProperty("outputSchema", out _)).Select(t => t.Key).ToArray());
+        }
+
+        private static void AssertRange(JsonElement parameter, int maximum)
+        {
+            Assert.AreEqual(1, parameter.GetProperty("minimum").GetInt32());
+            Assert.AreEqual(maximum, parameter.GetProperty("maximum").GetInt32());
+            Assert.AreEqual(10, parameter.GetProperty("default").GetInt32());
         }
 
         [Test]

@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using Microsoft.Extensions.Logging;
 using ModelContextProtocol.Server;
 using NetStoneMCP.Model;
@@ -15,10 +16,11 @@ namespace NetStoneMCP.Tools
         private readonly IXIVAPIService _xivapiService = xivapiService;
         private readonly ILogger<ItemTool> _logger = logger;
 
-        [McpServerTool(Name = "get_item_by_name", Title = "Get item by name")]
-        [Description("Search for FFXIV items by name (partial English name) using XIVAPI to find item IDs and exact English names. Returns at most 20 matches.")]
+        [McpServerTool(Name = "get_item_by_name", Title = "Item search",
+            ReadOnly = true, Destructive = false, OpenWorld = true)]
+        [Description("Find up to 20 FFXIV item IDs and exact English names by partial name.")]
         public async Task<IEnumerable<ItemInformationDto>?> GetItemByName(
-            [Description("The item name (e.g. 'Potion', 'Excalibur').")] string name,
+            [Description("Partial English name, e.g. Potion.")] string name,
             CancellationToken cancellationToken = default)
         {
             var result = await _xivapiService.GetItemIdByNameAsync(name, cancellationToken);
@@ -33,12 +35,14 @@ namespace NetStoneMCP.Tools
             }).ToList();
         }
 
-        [McpServerTool(Name = "get_item_recipes", Title = "Get item crafting recipes")]
-        [Description("Retrieve all crafting recipes that produce the specified FFXIV item via XIVAPI v2 (returns recipe name, required job level, and ingredients).")]
+        [McpServerTool(Name = "get_item_recipes", Title = "Item recipes",
+            ReadOnly = true, Destructive = false, OpenWorld = true)]
+        [Description("List recipes, job levels, yields and ingredients for an item ID.")]
         public async Task<IEnumerable<XivapiRecipeResultDto>?> GetRecipesByItemId(
-            [Description("The FFXIV item ID (e.g. 4551 for Potion).")] int id,
+            [Range(1, int.MaxValue), Description("Item ID from get_item_by_name.")] int id,
             CancellationToken cancellationToken = default)
         {
+            if (id < 1) throw new ModelContextProtocol.McpException("Provide a positive item ID from get_item_by_name.");
             return await _xivapiService.GetRecipesByItemIdAsync(id, cancellationToken);
         }
     }

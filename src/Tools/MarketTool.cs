@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
 using NetStoneMCP.Model;
@@ -15,42 +16,51 @@ namespace NetStoneMCP.Tools
     [McpServerToolType]
     public class MarketTool(IUniversalisService universalisService, ICraftProfitService craftProfitService, IXIVAPIService xivapiService)
     {
-        private const string ItemParam = "Exact English item name (e.g. 'Hi-Potion') or item ID. If the name is not exact, the error lists candidates to retry with.";
+        private const string ItemParam = "Exact English name or item ID as a string.";
+        private const string ScopeParam = "World, data center or region, e.g. Tonberry, Mana or Japan.";
+        // One NQ and one HQ result per candidate.
+        private const int MaxRows = UniversalisService.MaxItemsPerRequest * 2;
 
-        [McpServerTool(UseStructuredContent = true, Name = "get_market_price", Title = "Get market board price")]
-        [Description("Get current FFXIV market board prices for an item from Universalis: lowest NQ/HQ price, average sold price, sales per day, the 5 cheapest listings and the 5 most recent sales. Check the world or item if the market cannot be found.")]
+        [McpServerTool(Name = "get_market_price", Title = "Market prices",
+            UseStructuredContent = true, ReadOnly = true, Destructive = false, OpenWorld = true)]
+        [Description("Check Universalis NQ/HQ prices, daily sales, five cheapest listings and five latest sales.")]
         public async Task<UniversalisMarketDto> GetMarketPrice(
-            [Description("World, data center or region name (e.g. 'Tonberry', 'Mana', 'Japan', 'North-America'). A data center gives cross-world prices. If the user has not said which world or data center, ask them; never guess.")] string worldOrDataCenter,
+            [Description(ScopeParam)] string worldOrDataCenter,
             [Description(ItemParam)] string item,
             CancellationToken cancellationToken = default)
         {
+            RequireMarketScope(worldOrDataCenter);
             var id = (await ResolveAsync([item], cancellationToken))[0].ItemId;
             return await universalisService.GetMarketAsync(worldOrDataCenter, id, cancellationToken)
                 ?? throw new McpException("Market not found. Check the world, data center or region and whether the item is marketable.");
         }
 
-        [McpServerTool(UseStructuredContent = true, Name = "get_craft_profit", Title = "Calculate crafting profit")]
-        [Description("Calculate whether crafting an FFXIV item is profitable on a world/data center. Expands the recipe tree (up to 3 levels), prices every material on the market board via Universalis, picks the cheaper of buying or crafting each intermediate material, and returns craft cost per unit, expected sell price, profit, margin, sales per day and the material tree with a buy/craft decision per material. If isPartial, report warnings. Missing cost or profit means unknown. Returns null if the item has no recipe. Use this instead of calling get_item_recipes and get_market_price repeatedly.")]
+        [McpServerTool(Name = "get_craft_profit", Title = "Crafting profit",
+            UseStructuredContent = true, ReadOnly = true, Destructive = false, OpenWorld = true)]
+        [Description("Estimate unit cost, sale price, profit, margin and daily sales. Compare buying vs crafting materials up to three recipe levels. No result means no recipe.")]
         public async Task<CraftProfitDto?> GetCraftProfit(
-            [Description("World, data center or region name (e.g. 'Tonberry', 'Mana'). A data center buys materials from the cheapest world. If the user has not said which world or data center, ask them; never guess.")] string worldOrDataCenter,
-            [Description("The item to craft. " + ItemParam)] string item,
+            [Description(ScopeParam)] string worldOrDataCenter,
+            [Description(ItemParam)] string item,
             CancellationToken cancellationToken = default)
         {
+            RequireMarketScope(worldOrDataCenter);
             var id = (await ResolveAsync([item], cancellationToken))[0].ItemId;
             return await craftProfitService.GetCraftProfitAsync(worldOrDataCenter, id, cancellationToken);
         }
 
-        [McpServerTool(UseStructuredContent = true, Name = "get_market_arbitrage", Title = "Find cross-world market arbitrage")]
-        [Description("Find FFXIV items worth buying on another world in the same data center and reselling on the user's home world. For each given item (NQ and HQ separately), compares listings on other worlds in the data center against the average sale price on the home world, after 5% sales tax. Expected daily profit walks the profitable listings from cheapest up, capped at the home world's daily sales, so items that rarely sell or have little stock rank low; profitableUnitsListed is how many units can be bought at a profit. Only profitable rows appear in result. If isPartial, report missingItemIds and limit conclusions to items checked. Pass all candidate items in one call.")]
+        [McpServerTool(Name = "get_market_arbitrage", Title = "Market arbitrage",
+            UseStructuredContent = true, ReadOnly = true, Destructive = false, OpenWorld = true)]
+        [Description("Rank cross-world NQ/HQ purchases for resale at home after 5% tax. Daily profit is capped by listings and home sales volume. Check missingItemIds for skipped items.")]
         public async Task<MarketArbitrageResult> GetMarketArbitrage(
-            [Description("The user's home world name (e.g. 'Tonberry'), not a data center. If the user has not said, ask them; never guess.")] string homeWorld,
-            [Description("Candidate items, at most 100. Each is an exact English item name or an item ID.")] string[] items,
-            [Description("How many results to return (default 10).")] int top = 10,
+            [Description("Home world, e.g. Tonberry.")] string homeWorld,
+            [MinLength(1), MaxLength(UniversalisService.MaxItemsPerRequest), Description("Batch of exact English names or item IDs as strings.")] string[] items,
+            [Range(1, MaxRows), Description("Maximum profitable rows.")] int top = 10,
             CancellationToken cancellationToken = default)
         {
-            if (top < 1) throw new McpException("top must be at least 1.");
-            if (items.Length > UniversalisService.MaxItemsPerRequest)
-                throw new McpException($"At most {UniversalisService.MaxItemsPerRequest} items per call.");
+            if (string.IsNullOrWhiteSpace(homeWorld)) throw new McpException("Specify the user's home world.");
+            if (top is < 1 or > MaxRows) throw new McpException($"top must be between 1 and {MaxRows}.");
+            if (items is null || items.Length is < 1 or > UniversalisService.MaxItemsPerRequest)
+                throw new McpException($"Provide 1 to {UniversalisService.MaxItemsPerRequest} items per call.");
 
             var resolved = await ResolveAsync(items, cancellationToken);
             var report = await universalisService.GetArbitrageAsync(homeWorld, resolved.Select(r => r.ItemId), top, cancellationToken)
@@ -60,9 +70,17 @@ namespace NetStoneMCP.Tools
             return report;
         }
 
+        private static void RequireMarketScope(string scope)
+        {
+            if (string.IsNullOrWhiteSpace(scope))
+                throw new McpException("Specify a world, data center or region.");
+        }
+
         /// <summary>名稱或 ID → 物品；有任何一個對不到就丟錯並附候選，讓 LLM 自己修正重試</summary>
         private async Task<List<ItemInformationDto>> ResolveAsync(IEnumerable<string> items, CancellationToken cancellationToken)
         {
+            if (items.Any(item => string.IsNullOrWhiteSpace(item) || (int.TryParse(item, out var id) && id < 1)))
+                throw new McpException("Each item must be an English name or a positive item ID.");
             var result = await xivapiService.ResolveItemsAsync(items, cancellationToken);
             if (result.Unresolved.Count > 0)
             {

@@ -47,6 +47,7 @@ public class StdioStartupTests
                 await server.StandardInput.WriteLineAsync("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}""");
                 using var init = JsonDocument.Parse(await server.StandardOutput.ReadLineAsync(ct) ?? "");
                 Assert.AreEqual("2025-11-25", init.RootElement.GetProperty("result").GetProperty("protocolVersion").GetString());
+                StringAssert.Contains("get_craft_profit", init.RootElement.GetProperty("result").GetProperty("instructions").GetString());
 
                 await server.StandardInput.WriteLineAsync("""{"jsonrpc":"2.0","method":"notifications/initialized"}""");
                 await server.StandardInput.WriteLineAsync("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""");
