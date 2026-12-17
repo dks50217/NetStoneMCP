@@ -16,7 +16,6 @@ namespace NetStoneMCP.Services
     public interface IXIVAPIService
     {
         public Task<IEnumerable<XivapiResult>?> GetItemIdByNameAsync(string itemName, CancellationToken cancellationToken = default);
-        /// <summary>回傳空集合 = 沒有配方；回傳 null = 查詢失敗（逾時、被限流等）</summary>
         public Task<IEnumerable<XivapiRecipeResultDto>?> GetRecipesByItemIdAsync(int itemId, CancellationToken cancellationToken = default);
         /// <summary>把物品名稱（英文）或數字 ID 解析成物品 ID；所有名稱共用 1 次精確比對請求</summary>
         public Task<ItemResolution> ResolveItemsAsync(IEnumerable<string> items, CancellationToken cancellationToken = default);
@@ -46,6 +45,7 @@ namespace NetStoneMCP.Services
 
         public async Task<IEnumerable<XivapiResult>?> GetItemIdByNameAsync(string itemName, CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var cacheKey = $"{ItemCacheKeyPrefix}{itemName.Trim().ToLowerInvariant()}";
             if (_cache != null && _cache.TryGetValue(cacheKey, out IEnumerable<XivapiResult>? cached) && cached != null)
             {
@@ -67,17 +67,18 @@ namespace NetStoneMCP.Services
                     return list;
                 }
 
-                return results;
+                throw new InvalidDataException();
             }
-            catch (Exception ex)
+            catch (Exception ex) when (UpstreamException.ShouldWrap(ex, cancellationToken))
             {
                 _logger.LogError(ex, "Error searching item by name: {ItemName}", itemName);
-                return null;
+                throw new UpstreamException("XIVAPI", ex);
             }
         }
 
         public async Task<IEnumerable<XivapiRecipeResultDto>?> GetRecipesByItemIdAsync(int itemId, CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var cacheKey = $"{RecipeCacheKeyPrefix}{itemId}";
             if (_cache != null && _cache.TryGetValue(cacheKey, out IEnumerable<XivapiRecipeResultDto>? cached) && cached != null)
             {
@@ -94,7 +95,7 @@ namespace NetStoneMCP.Services
 
                 if (response?.Results is null)
                 {
-                    return null;
+                    throw new InvalidDataException();
                 }
 
                 var list = new List<XivapiRecipeResultDto>();
@@ -133,15 +134,16 @@ namespace NetStoneMCP.Services
                 _cache?.Set(cacheKey, (IEnumerable<XivapiRecipeResultDto>)list, StaticDataTtl);
                 return list;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (UpstreamException.ShouldWrap(ex, cancellationToken))
             {
                 _logger.LogError(ex, "Error searching recipes for item id: {ItemId}", itemId);
-                return null;
+                throw new UpstreamException("XIVAPI", ex);
             }
         }
 
         public async Task<ItemResolution> ResolveItemsAsync(IEnumerable<string> items, CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             static ItemInformationDto ToDto(XivapiResult r) => new() { ItemId = r.RowId, Name = r.Fields.Name };
 
             var result = new ItemResolution();
@@ -154,24 +156,30 @@ namespace NetStoneMCP.Services
             if (names.Count == 0) return result;
 
             // XIVAPI 多個條件之間是 OR，一次請求比對全部名稱；= 有分大小寫。名稱裡的引號拿掉，避免改到查詢語法
-            List<XivapiResult>? exact = null;
+            List<XivapiResult> exact;
             try
             {
                 var query = string.Join(' ', names.Select(n => $"Name=\"{n.Replace("\"", "")}\""));
                 var url = $"{_endPoint}/search?sheets=Item&fields=Name&limit=100&query={Uri.EscapeDataString(query)}";
-                exact = (await GetJsonAsync<XivapiSearchResultDto>(url, cancellationToken))?.Results;
+                exact = (await GetJsonAsync<XivapiSearchResultDto>(url, cancellationToken))?.Results ?? throw new InvalidDataException();
             }
-            catch (Exception ex)
+            catch (Exception ex) when (UpstreamException.ShouldWrap(ex, cancellationToken))
             {
                 _logger.LogError(ex, "Error resolving item names: {Names}", string.Join(", ", names));
+                throw new UpstreamException("XIVAPI", ex);
             }
 
+            const int maxFuzzySearches = 5;
+            var fuzzySearches = 0;
             foreach (var name in names)
             {
-                var hit = exact?.FirstOrDefault(r => string.Equals(r.Fields.Name, name, StringComparison.OrdinalIgnoreCase));
+                cancellationToken.ThrowIfCancellationRequested();
+                var hit = exact.FirstOrDefault(r => string.Equals(r.Fields.Name, name, StringComparison.OrdinalIgnoreCase));
                 if (hit is null)
                 {
                     // 大小寫不同或名稱不完整：改用模糊搜尋（有快取），完全同名就採用，否則回傳候選讓 LLM 重試
+                    if (++fuzzySearches > maxFuzzySearches)
+                        throw new ModelContextProtocol.McpException($"More than {maxFuzzySearches} names need fuzzy matching. Retry with item IDs or fewer names.");
                     var fuzzy = (await GetItemIdByNameAsync(name.Replace("\"", ""), cancellationToken))?.ToList() ?? new();
                     hit = fuzzy.FirstOrDefault(r => string.Equals(r.Fields.Name, name, StringComparison.OrdinalIgnoreCase));
                     if (hit is null)
@@ -187,6 +195,7 @@ namespace NetStoneMCP.Services
 
         private async Task<T?> GetJsonAsync<T>(string url, CancellationToken cancellationToken)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             await Throttle.WaitAsync(cancellationToken);
             try { return await _httpClient.GetFromJsonAsync<T>(url, cancellationToken); }
             finally { Throttle.Release(); }

@@ -39,6 +39,7 @@ namespace NetStoneMCP.Services
 
         public async Task<GithubReleaseDto?> GetGithubLastReleaseAsync(CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (_cache != null && _cache.TryGetValue(CacheKey, out GithubReleaseDto? cached) && cached != null)
             {
                 return cached;
@@ -49,7 +50,7 @@ namespace NetStoneMCP.Services
 
             try
             {
-                var releases = await _githubClient.Repository.Release.GetLatest(targetUsername, targetRepositoryName);
+                var releases = await _githubClient.Repository.Release.GetLatest(targetUsername, targetRepositoryName).WaitAsync(cancellationToken);
 
                 if (releases == null)
                 {
@@ -68,10 +69,11 @@ namespace NetStoneMCP.Services
                 _cache?.Set(CacheKey, dto, TimeSpan.FromMinutes(15));
                 return dto;
             }
-            catch (Exception ex)
+            catch (NotFoundException) { return null; }
+            catch (Exception ex) when (UpstreamException.ShouldWrap(ex, cancellationToken))
             {
                 _logger?.LogError(ex, "Failed to fetch latest GitHub release for {Owner}/{Repo}", targetUsername, targetRepositoryName);
-                return null;
+                throw new UpstreamException("GitHub", ex);
             }
         }
     }

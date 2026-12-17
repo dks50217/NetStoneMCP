@@ -43,6 +43,7 @@ namespace NetStoneMCP.Services
 
         public async Task<IEnumerable<DataCenterDto>?> GetDataCenter(CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (_cache != null && _cache.TryGetValue(DataCentersCacheKey, out List<DataCenterDto>? cachedDataCenters) && cachedDataCenters != null)
             {
                 return cachedDataCenters;
@@ -66,15 +67,16 @@ namespace NetStoneMCP.Services
                 _cache?.Set(DataCentersCacheKey, dataCenters, CacheDuration);
                 return dataCenters;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (UpstreamException.ShouldWrap(ex, cancellationToken))
             {
                 _logger.LogError(ex, "Error grouping datacenters from worlds list");
-                return null;
+                throw new UpstreamException("PaissaDB", ex);
             }
         }
 
         public async Task<IEnumerable<WorldDto>?> GetWorlds(CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (_cache != null && _cache.TryGetValue(WorldsCacheKey, out List<WorldDto>? cachedWorlds) && cachedWorlds != null)
             {
                 return cachedWorlds;
@@ -82,7 +84,7 @@ namespace NetStoneMCP.Services
 
             try
             {
-                var response = await _httpClient.GetAsync(_endPoint, cancellationToken);
+                using var response = await _httpClient.GetAsync(_endPoint, cancellationToken);
                 response.EnsureSuccessStatusCode();
 
                 var content = await response.Content.ReadAsStringAsync(cancellationToken);
@@ -96,17 +98,18 @@ namespace NetStoneMCP.Services
                     _cache?.Set(WorldsCacheKey, worlds, CacheDuration);
                 }
 
-                return worlds;
+                return worlds ?? throw new InvalidDataException();
             }
-            catch (Exception ex)
+            catch (Exception ex) when (UpstreamException.ShouldWrap(ex, cancellationToken))
             {
                 _logger.LogError(ex, "Error fetching worlds from {Endpoint}", _endPoint);
-                return null;
+                throw new UpstreamException("PaissaDB", ex);
             }
         }
 
         public async Task<string?> GetFFXIVTraditionalChineseLockServerStatus(CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             try
             {
                 var url = $"{_chtEndPoint}/web/news/news_content.aspx?id=GEYXWWLpAA06";
@@ -136,7 +139,7 @@ namespace NetStoneMCP.Services
                 if (sections is null || sections.Count == 0)
                 {
                     _logger.LogWarning("No <section> nodes found in CHT server status page.");
-                    return null;
+                    throw new InvalidDataException();
                 }
 
                 var best = sections
@@ -151,10 +154,10 @@ namespace NetStoneMCP.Services
 
                 return text;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (UpstreamException.ShouldWrap(ex, cancellationToken))
             {
                 _logger.LogError(ex, "Error fetching FFXIV Traditional Chinese lock server status");
-                return null;
+                throw new UpstreamException("FFXIV Traditional Chinese website", ex);
             }
         }
 

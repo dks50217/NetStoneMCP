@@ -38,10 +38,6 @@ public class StdioStartupTests
             start.Environment.Remove("TransportType");
             start.Environment["TRANSPORT_TYPE"] = envMode;
             start.Environment["Logging__LogLevel__Default"] = "Trace";
-            // Keep the startup download offline, including on hosts with a configured proxy.
-            start.Environment["https_proxy"] = "http://127.0.0.1:1";
-            start.Environment["no_proxy"] = "";
-
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             var ct = timeout.Token;
             using var server = Process.Start(start)!;

@@ -96,15 +96,13 @@ namespace NetStoneMCP.Tests.Tools
         }
 
         [Test]
-        public async Task GetHouseInformation_WhenWorldNotFound_ReturnsNull()
+        public void GetHouseInformation_WhenWorldNotFound_ReportsInputError()
         {
             var commonService = new FakeCommonService();
             var paissaService = new FakePaissaHouseService();
             var tool = new HouseTool(paissaService, commonService, NullLogger<HouseTool>.Instance);
 
-            var result = await tool.GetHouseInformation("NonExistentWorld");
-
-            Assert.IsNull(result);
+            Assert.ThrowsAsync<ModelContextProtocol.McpException>(() => tool.GetHouseInformation("NonExistentWorld"));
         }
     }
 }

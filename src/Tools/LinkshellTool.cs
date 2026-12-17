@@ -22,13 +22,13 @@ namespace NetStoneMCP.Tools
             CancellationToken cancellationToken = default
         )
         {
-            var linkshell = await _netStoneService.GetCrossworldLinkshellId(name, dataCenter);
+            var linkshell = await _netStoneService.GetCrossworldLinkshellId(name, dataCenter, cancellationToken);
 
             if (linkshell is null) return null;
 
             if (string.IsNullOrEmpty(linkshell.Id)) return null;
 
-            return await _netStoneService.GetCrossworldLinkshell(linkshell.Id);
+            return await _netStoneService.GetCrossworldLinkshell(linkshell.Id, cancellationToken);
         }
 
         [McpServerTool(Name = "get_linkshell_information", Title = "Get Linkshell information")]
@@ -39,13 +39,13 @@ namespace NetStoneMCP.Tools
             CancellationToken cancellationToken = default
         )
         {
-            var linkshell = await _netStoneService.GetLinkshellId(name, world);
+            var linkshell = await _netStoneService.GetLinkshellId(name, world, cancellationToken);
 
             if (linkshell is null) return null;
 
             if (string.IsNullOrEmpty(linkshell.Id)) return null;
 
-            return await _netStoneService.GetLinkshell(linkshell.Id);
+            return await _netStoneService.GetLinkshell(linkshell.Id, cancellationToken);
         }
     }
 }

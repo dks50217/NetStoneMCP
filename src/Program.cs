@@ -19,6 +19,9 @@ IHostApplicationBuilder builder = transport == TransportMode.Stdio
 
 if (transport == TransportMode.Stdio)
     builder.Logging.ClearProviders();
+else if (OperatingSystem.IsWindows() && builder.Configuration["Logging:EventLog:LogLevel:Default"] == null)
+    // Event Log writes can fail under an unprivileged account and mask tool errors.
+    builder.Logging.AddFilter<Microsoft.Extensions.Logging.EventLog.EventLogLoggerProvider>(null, LogLevel.None);
 
 builder.Logging.AddConsole(consoleLogOptions =>
 {
@@ -26,7 +29,12 @@ builder.Logging.AddConsole(consoleLogOptions =>
     consoleLogOptions.LogToStandardErrorThreshold = LogLevel.Trace;
 });
 
-var mcpBuilder = builder.Services.AddMcpServer();
+var timeout = int.TryParse(builder.Configuration["MCP_TOOL_TIMEOUT_SECONDS"], out var seconds) && seconds is > 0 and <= 3600
+    ? TimeSpan.FromSeconds(seconds) : TimeSpan.FromSeconds(30);
+var mcpBuilder = builder.Services.AddMcpServer()
+    .WithRequestFilters(filters => filters.AddCallToolFilter(ToolCallPolicy.WithTimeout(timeout)));
+builder.Services.ConfigureHttpClientDefaults(client =>
+    client.AddHttpMessageHandler(() => new ToolCallPolicy.RequestLimitHandler()));
 
 if (transport == TransportMode.Stdio)
 {
@@ -91,24 +99,9 @@ builder.Services.AddHttpClient<IFFXIVCollectService, FFXIVCollectService>(client
     client.DefaultRequestHeaders.Add("User-Agent", "NetStoneMCP/1.0 (https://github.com/dks50217/NetStoneMCP)");
 });
 
-static async Task InitNetStone(IHost host)
-{
-    try
-    {
-        var netStoneService = host.Services.GetRequiredService<INetStoneService>();
-        await netStoneService.InitializeAsync();
-    }
-    catch (Exception ex)
-    {
-        var logger = host.Services.GetRequiredService<ILogger<Program>>();
-        logger.LogWarning(ex, "Initial NetStoneService initialization failed. Subsequent requests may retry.");
-    }
-}
-
 if (builder is HostApplicationBuilder stdioBuilder)
 {
     var host = stdioBuilder.Build();
-    await InitNetStone(host);
     await host.RunAsync();
     return;
 }
@@ -131,8 +124,6 @@ if (hasExternalPort)
 }
 
 var app = ((WebApplicationBuilder)builder).Build();
-
-await InitNetStone(app);
 
 if (hasExternalPort)
 {

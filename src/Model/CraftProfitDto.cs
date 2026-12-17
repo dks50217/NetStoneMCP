@@ -18,16 +18,17 @@ namespace NetStoneMCP.Model
         public double SalesPerDay { get; set; }
 
         /// <summary>每個素材取「直接買」與「自己做」較便宜者後的單位成本</summary>
-        public double CraftCostPerUnit { get; set; }
+        public double? CraftCostPerUnit { get; set; }
         public double? ProfitPerUnit { get; set; }
         /// <summary>利潤 / 售價，0.25 = 25%</summary>
         public double? ProfitMargin { get; set; }
 
         /// <summary>做一次（產出 AmountResult 個）需要的素材樹</summary>
         public List<CraftNodeDto> Materials { get; set; } = new();
-        /// <summary>市場查不到價格的素材（不可交易或沒人賣），成本以 0 計，結果會偏低估</summary>
+        public bool IsPartial => Warnings.Count > 0;
+        public List<string> Warnings { get; set; } = new();
         public List<string> UnpricedItems { get; set; } = new();
-        /// <summary>配方查詢失敗的素材（XIVAPI 逾時或限流），只能以市價計算，成本可能偏高；稍後重試可能得到更準的結果</summary>
+        /// <summary>配方查詢失敗的素材只能以市價計算，成本可能偏高。</summary>
         public List<string> FailedRecipeLookups { get; set; } = new();
     }
 
@@ -43,7 +44,7 @@ namespace NetStoneMCP.Model
         public double? CraftUnitCost { get; set; }
         /// <summary>buy / craft / unpriced</summary>
         public string Decision { get; set; } = "buy";
-        public double TotalCost { get; set; }
+        public double? TotalCost { get; set; }
         /// <summary>自己製作時的配方產量</summary>
         public int AmountResult { get; set; } = 1;
         public List<CraftNodeDto> Materials { get; set; } = new();

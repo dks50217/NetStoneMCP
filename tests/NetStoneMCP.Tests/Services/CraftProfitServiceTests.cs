@@ -10,13 +10,14 @@ namespace NetStoneMCP.Tests.Services
 {
     public class CraftProfitServiceTests
     {
-        // 沒列在 recipes 的物品 = 沒有配方（空集合）；列在 failing 的 = 查詢失敗（null）
+        // 沒列在 recipes 的物品 = 沒有配方（空集合），列在 failing 的模擬上游故障
         private class FakeXivapi(Dictionary<int, XivapiRecipeResultDto> recipes, params int[] failing) : IXIVAPIService
         {
             public Task<IEnumerable<XivapiResult>?> GetItemIdByNameAsync(string itemName, CancellationToken cancellationToken = default) => Task.FromResult<IEnumerable<XivapiResult>?>(null);
             public Task<IEnumerable<XivapiRecipeResultDto>?> GetRecipesByItemIdAsync(int itemId, CancellationToken cancellationToken = default) =>
                 Task.FromResult<IEnumerable<XivapiRecipeResultDto>?>(
-                    failing.Contains(itemId) ? null : recipes.TryGetValue(itemId, out var r) ? new[] { r } : System.Array.Empty<XivapiRecipeResultDto>());
+                    failing.Contains(itemId) ? throw new UpstreamException("XIVAPI", new HttpRequestException())
+                    : recipes.TryGetValue(itemId, out var r) ? new[] { r } : System.Array.Empty<XivapiRecipeResultDto>());
             public Task<ItemResolution> ResolveItemsAsync(IEnumerable<string> items, CancellationToken cancellationToken = default) => Task.FromResult(new ItemResolution());
         }
 
@@ -30,8 +31,8 @@ namespace NetStoneMCP.Tests.Services
                 BatchCalls++;
                 return Task.FromResult<IReadOnlyDictionary<int, UniversalisMarketDto>>(itemIds.Where(markets.ContainsKey).ToDictionary(id => id, id => markets[id]));
             }
-            public Task<List<MarketArbitrageDto>?> GetArbitrageAsync(string homeWorld, IEnumerable<int> itemIds, int top = 10, CancellationToken cancellationToken = default) =>
-                Task.FromResult<List<MarketArbitrageDto>?>(null);
+            public Task<MarketArbitrageResult?> GetArbitrageAsync(string homeWorld, IEnumerable<int> itemIds, int top = 10, CancellationToken cancellationToken = default) =>
+                Task.FromResult<MarketArbitrageResult?>(null);
         }
 
         private static RecipeIngredient Ing(int id, string name, int amount) => new() { ID = id, Name = name, Amount = amount };
@@ -67,10 +68,19 @@ namespace NetStoneMCP.Tests.Services
             Assert.AreEqual(30, result.Materials.Single(m => m.ItemId == 301).BuyUnitPrice);
             Assert.AreEqual("unpriced", result.Materials.Single(m => m.ItemId == 302).Decision);
             Assert.AreEqual(new[] { "Untradeable" }, result.UnpricedItems);
-            Assert.AreEqual(30, result.CraftCostPerUnit); // (30 + 30 + 0) / 2
+            Assert.IsTrue(result.IsPartial);
+            Assert.IsNotEmpty(result.Warnings);
+            Assert.IsNull(result.CraftCostPerUnit);
             Assert.AreEqual(100, result.SellPricePerUnit);
-            Assert.AreEqual(70, result.ProfitPerUnit);
-            Assert.AreEqual(0.7, result.ProfitMargin);
+            Assert.IsNull(result.ProfitPerUnit);
+            Assert.IsNull(result.ProfitMargin);
+
+            markets[302] = new() { MinPriceNQ = 10 };
+            var complete = await new CraftProfitService(new FakeXivapi(recipes), universalis).GetCraftProfitAsync("Mana", 100);
+            Assert.IsFalse(complete!.IsPartial);
+            Assert.AreEqual(35, complete.CraftCostPerUnit);
+            Assert.AreEqual(65, complete.ProfitPerUnit);
+            Assert.AreEqual(0.65, complete.ProfitMargin);
         }
 
         [Test]
@@ -97,10 +107,26 @@ namespace NetStoneMCP.Tests.Services
         }
 
         [Test]
+        public async Task GetCraftProfitAsync_DoesNotChooseUnknownCostOverKnownPurchase()
+        {
+            var recipes = new Dictionary<int, XivapiRecipeResultDto>
+            {
+                [100] = new() { Ingredients = { Ing(200, "Mid", 1) } },
+                [200] = new() { Ingredients = { Ing(300, "Unknown", 1) } }
+            };
+            var market = new FakeUniversalis(new() { [100] = new() { MinPriceHQ = 100 }, [200] = new() { MinPriceNQ = 80 } });
+            var result = await new CraftProfitService(new FakeXivapi(recipes), market).GetCraftProfitAsync("Mana", 100);
+
+            Assert.IsTrue(result!.IsPartial);
+            Assert.AreEqual("buy", result.Materials.Single().Decision);
+            Assert.AreEqual(20, result.ProfitPerUnit);
+        }
+
+        [Test]
         public void GetCraftProfitAsync_RootLookupFails_Throws()
         {
             var service = new CraftProfitService(new FakeXivapi(new(), 100), new FakeUniversalis(new()));
-            Assert.ThrowsAsync<System.Net.Http.HttpRequestException>(() => service.GetCraftProfitAsync("Mana", 100));
+            Assert.ThrowsAsync<UpstreamException>(() => service.GetCraftProfitAsync("Mana", 100));
         }
     }
 }

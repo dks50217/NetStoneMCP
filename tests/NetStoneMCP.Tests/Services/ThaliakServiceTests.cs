@@ -47,17 +47,14 @@ namespace NetStoneMCP.Tests.Services
         }
 
         [Test]
-        public async Task GetLatestVersionsAsync_WhenHttpError_ReturnsEmptyList()
+        public void GetLatestVersionsAsync_WhenHttpError_ThrowsUpstreamException()
         {
             var handler = new FakeHttpMessageHandler(new HttpResponseMessage(HttpStatusCode.InternalServerError));
             var client = new HttpClient(handler);
             var logger = NullLogger<ThaliakService>.Instance;
             var service = new ThaliakService(client, logger);
 
-            var result = await service.GetLatestVersionsAsync();
-
-            Assert.IsNotNull(result);
-            Assert.IsEmpty(result);
+            Assert.ThrowsAsync<UpstreamException>(() => service.GetLatestVersionsAsync());
         }
     }
 }

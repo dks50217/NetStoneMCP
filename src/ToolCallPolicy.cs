@@ -1,0 +1,73 @@
+using System.Net;
+using ModelContextProtocol;
+using ModelContextProtocol.Protocol;
+using ModelContextProtocol.Server;
+using NetStoneMCP.Services;
+
+namespace NetStoneMCP;
+
+internal static class ToolCallPolicy
+{
+    // Factory-created handlers are pooled. Keep the counter with the asynchronous
+    // tool invocation so parallel recipe lookups share it, even across HTTP clients.
+    private static readonly AsyncLocal<Budget?> Current = new();
+    private sealed class Budget
+    {
+        public int Remaining = 40;
+        public long RetryAfterSeconds;
+    }
+
+    public static McpRequestFilter<CallToolRequestParams, CallToolResult> WithTimeout(TimeSpan timeout) =>
+        next => async (context, cancellationToken) =>
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            deadline.CancelAfter(timeout);
+            Current.Value = new Budget();
+            try
+            {
+                var result = await next(context, deadline.Token);
+                deadline.Token.ThrowIfCancellationRequested();
+                return result;
+            }
+            catch (OperationCanceledException) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+            {
+                return new CallToolResult
+                {
+                    IsError = true,
+                    Content = [new TextContentBlock { Text = "Tool timed out. Retry later or request fewer items." }]
+                };
+            }
+            finally
+            {
+                Current.Value = null;
+            }
+        };
+
+    internal sealed class RequestLimitHandler : DelegatingHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            var budget = Current.Value;
+            if (budget != null)
+            {
+                var retryAfter = Volatile.Read(ref budget.RetryAfterSeconds);
+                if (retryAfter > 0) throw new RateLimitException(retryAfter);
+                if (Interlocked.Decrement(ref budget.Remaining) < 0)
+                    throw new McpException("External request limit reached. Try fewer items or a simpler query.");
+            }
+
+            var response = await base.SendAsync(request, ct);
+            if (response.StatusCode != HttpStatusCode.TooManyRequests) return response;
+
+            using (response)
+            {
+                var header = response.Headers.RetryAfter;
+                var delay = header?.Delta ?? (header?.Date - DateTimeOffset.UtcNow) ?? TimeSpan.FromMinutes(1);
+                var seconds = Math.Max(1, (long)Math.Ceiling(delay.TotalSeconds));
+                if (budget != null) Volatile.Write(ref budget.RetryAfterSeconds, seconds);
+                throw new RateLimitException(seconds);
+            }
+        }
+    }
+}
