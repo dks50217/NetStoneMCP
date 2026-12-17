@@ -1,14 +1,30 @@
 version: 2
 updates:
-  # NuGet：src、tests、sample 底下所有專案
+  # NuGet：根目錄沒有 .csproj / .sln，要逐一列出專案目錄，Dependabot 才找得到
   - package-ecosystem: nuget
-    directory: /
+    directories:
+      - /src
+      - /tests/NetStoneMCP.Tests
+      - /sample/NetStoneDiscordBot
+      - /sample/NetStoneClient
     schedule:
       interval: weekly
     groups:
       # 小版本合成一個 PR，避免每週一堆 PR；大版本（可能有破壞性變更）各自一個 PR
       minor-and-patch:
         update-types: [minor, patch]
+    ignore:
+      # 這些跟著 .NET 版本走：專案目標 net10.0，11.x 等專案升 .NET 11 時再一起升
+      - dependency-name: Microsoft.Extensions.Hosting*
+        update-types: [version-update:semver-major]
+      - dependency-name: Microsoft.Extensions.Http*
+        update-types: [version-update:semver-major]
+      - dependency-name: Microsoft.Extensions.Logging*
+        update-types: [version-update:semver-major]
+      - dependency-name: Microsoft.AspNetCore.*
+        update-types: [version-update:semver-major]
+      - dependency-name: Microsoft.Bcl.*
+        update-types: [version-update:semver-major]
 
   # CI 用的 actions/checkout、actions/setup-dotnet
   - package-ecosystem: github-actions
