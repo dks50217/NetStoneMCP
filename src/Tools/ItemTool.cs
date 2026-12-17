@@ -16,7 +16,7 @@ namespace NetStoneMCP.Tools
         private readonly ILogger<ItemTool> _logger = logger;
 
         [McpServerTool(Name = "get_item_by_name", Title = "Get item by name")]
-        [Description("Search for FFXIV items by name using XIVAPI to find item IDs and English names.")]
+        [Description("Search for FFXIV items by name (partial English name) using XIVAPI to find item IDs and exact English names. Returns at most 20 matches.")]
         public async Task<IEnumerable<ItemInformationDto>?> GetItemByName(
             [Description("The item name (e.g. 'Potion', 'Excalibur').")] string name,
             CancellationToken cancellationToken = default)
@@ -25,7 +25,8 @@ namespace NetStoneMCP.Tools
 
             if (result is null) return null;
 
-            return result.Select(r => new ItemInformationDto
+            // ponytail: 模糊搜尋常回 100 筆，只給前 20 筆；要更多就請使用者給更精確的名稱
+            return result.Take(20).Select(r => new ItemInformationDto
             {
                 ItemId = r.RowId,
                 Name = r.Fields.Name

@@ -13,7 +13,8 @@ namespace NetStoneMCP.Model
         public required string Type { get; set; }
         public required string Size { get; set; }
         public required string Price { get; set; }
-        public required DateTimeOffset LastUpdateTime { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore] // 每筆都帶時間戳佔輸出 1/3，找空地用不到
+        public DateTimeOffset LastUpdateTime { get; set; } // 不能是 required：JsonIgnore + required 會讓工具 schema 產生失敗，server 起不來
         public int? LottoEntries { get; set; }
         public int? LottoPhase { get; set; }
     }

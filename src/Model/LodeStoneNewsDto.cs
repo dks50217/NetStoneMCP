@@ -44,13 +44,14 @@ namespace NetStoneMCP.Model
         [JsonPropertyName("time")]
         public DateTime Time { get; set; }
 
-        [JsonPropertyName("start")]
+        // 只有維護公告有值；一般新聞是 0001-01-01 / false，不輸出
+        [JsonPropertyName("start"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
         public DateTime Start { get; set; }
 
-        [JsonPropertyName("end")]
+        [JsonPropertyName("end"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
         public DateTime End { get; set; }
 
-        [JsonPropertyName("current")]
+        [JsonPropertyName("current"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
         public bool Current { get; set; }
 
         [JsonPropertyName("description")]

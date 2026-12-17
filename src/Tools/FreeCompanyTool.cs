@@ -3,7 +3,9 @@ using ModelContextProtocol.Server;
 using NetStone.Model.Parseables.FreeCompany.Members;
 using NetStone.Model.Parseables.Search.FreeCompany;
 using NetStoneMCP.Services;
+using NetStoneMCP.Model;
 using System.Collections.Generic;
+using System.Linq;
 using System.ComponentModel;
 using System.Threading.Tasks;
 
@@ -27,8 +29,8 @@ namespace NetStoneMCP.Tools
         }
 
         [McpServerTool(Name = "get_fc_members", Title = "Get Free Company members")]
-        [Description("Get members of an FFXIV Free Company (FC) by company name and world/server.")]
-        public async Task<IEnumerable<FreeCompanyMembersEntry>?> GetFCMembers(
+        [Description("Get members of an FFXIV Free Company (FC) by company name and world/server: name, character ID (for get_player_info), Grand Company rank and FC rank.")]
+        public async Task<IEnumerable<FcMemberDto>?> GetFCMembers(
             [Description("The free company name.")] string name,
             [Description("The world / server name (e.g. 'Bahamut', 'Tonberry').")] string world,
             CancellationToken cancellationToken = default
@@ -40,7 +42,9 @@ namespace NetStoneMCP.Tools
 
             if (string.IsNullOrEmpty(freeCompany.Id)) return null;
 
-            return await _netStoneService.GetFCMembers(freeCompany.Id);
+            // NetStone 每位成員帶頭像與兩個階級圖示網址，佔 8 成；512 人的部隊原樣回傳約 5.7 萬 token
+            var members = await _netStoneService.GetFCMembers(freeCompany.Id);
+            return members?.Select(m => new FcMemberDto(m.Name, m.Id, m.Rank, m.FreeCompanyRank)).ToList();
         }
     }
 }

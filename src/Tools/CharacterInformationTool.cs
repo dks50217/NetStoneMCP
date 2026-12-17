@@ -60,6 +60,21 @@ namespace NetStoneMCP.Tools
             };
         }
 
+        /// <summary>
+        /// NetStone 每個職業帶 9 個欄位（經驗值、是否解鎖…），整份約 30 個職業；只留「職業 → 等級」，未解鎖（等級 0）的不列
+        /// </summary>
+        public static Dictionary<string, int> ToLevels(System.Text.Json.Nodes.JsonObject classJob)
+        {
+            var levels = new Dictionary<string, int>();
+            foreach (var (key, node) in classJob)
+            {
+                if (node is System.Text.Json.Nodes.JsonObject job
+                    && job["level"] is System.Text.Json.Nodes.JsonValue v && v.TryGetValue<int>(out var level) && level > 0)
+                    levels[key] = level;
+            }
+            return levels;
+        }
+
         // Bio 是玩家自由填寫的文字，是間接 prompt injection 的主要管道，預設不回傳
         public static System.Text.Json.Nodes.JsonObject? ToJson(object character, bool includeBio)
         {
@@ -73,8 +88,8 @@ namespace NetStoneMCP.Tools
         }
 
         [McpServerTool(Name = "get_player_class_job", Title = "Get character class/job levels")]
-        [Description("Get all class and job levels of an FFXIV character by character name and world/server.")]
-        public async Task<CharacterClassJob?> GetCharacterClassJob(
+        [Description("Get the levels of all unlocked classes/jobs of an FFXIV character by character name and world/server, as a map of job → level (e.g. paladin: 100). Locked jobs are omitted; 'eureka' is the Elemental Level and 'bozja' the Resistance Rank.")]
+        public async Task<Dictionary<string, int>?> GetCharacterClassJob(
             [Description("The character name (e.g. 'Tataru Taru').")] string name,
             [Description("The world / server name (e.g. 'Carbuncle', 'Tonberry').")] string? world,
             CancellationToken cancellationToken = default
@@ -87,8 +102,10 @@ namespace NetStoneMCP.Tools
             if (string.IsNullOrEmpty(character.Id)) return null;
 
             var classJob = await _netStoneService.GetCharacterClassJob(character.Id);
+            if (classJob is null) return null;
 
-            return classJob;
+            var json = System.Text.Json.JsonSerializer.SerializeToNode(classJob, classJob.GetType(), ModelContextProtocol.McpJsonUtilities.DefaultOptions)?.AsObject();
+            return json is null ? null : ToLevels(json);
         }
 
         [McpServerTool(Name = "get_character_mount_count", Title = "Get character mount count")]

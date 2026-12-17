@@ -48,12 +48,6 @@ namespace NetStoneMCP.Model
         [JsonPropertyName("description")]
         public string? Description { get; set; }
 
-        [JsonPropertyName("enhanced_description")]
-        public string? EnhancedDescription { get; set; }
-
-        [JsonPropertyName("tooltip")]
-        public string? Tooltip { get; set; }
-
         [JsonPropertyName("patch")]
         public string? Patch { get; set; }
 
@@ -65,9 +59,6 @@ namespace NetStoneMCP.Model
 
         [JsonPropertyName("owned")]
         public string? Owned { get; set; }
-
-        [JsonPropertyName("icon")]
-        public string? Icon { get; set; }
 
         [JsonPropertyName("image")]
         public string? Image { get; set; }
@@ -116,9 +107,6 @@ namespace NetStoneMCP.Model
 
         [JsonPropertyName("owned")]
         public string? Owned { get; set; }
-
-        [JsonPropertyName("icon")]
-        public string? Icon { get; set; }
 
         [JsonPropertyName("category")]
         public CollectNamedEntityDto? Category { get; set; }

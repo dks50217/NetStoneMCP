@@ -1,3 +1,6 @@
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -39,7 +42,14 @@ else
     mcpBuilder.WithStdioServerTransport();
 }
 
-mcpBuilder.WithToolsFromAssembly();
+// 工具輸出只給 LLM 讀，不會嵌進 HTML：
+// - 中日文不轉成 \uXXXX（一個字從 1 字元變 6 字元，繁中服資料最吃虧）
+// - null 欄位不輸出（收藏、角色資料有大量依分類才有值的欄位）
+mcpBuilder.WithToolsFromAssembly(serializerOptions: new JsonSerializerOptions(ModelContextProtocol.McpJsonUtilities.DefaultOptions)
+{
+    Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+});
 
 builder.Services.AddMemoryCache();
 

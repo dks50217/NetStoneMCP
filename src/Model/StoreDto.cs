@@ -18,7 +18,6 @@ namespace NetStoneMCP.Model
         public int id { get; set; }
         public string? name { get; set; }
         public List<StoreSubCategory>? subCategories { get; set; }
-        public List<StoreFilter>? filters { get; set; }
     }
 
     public class StoreMeta
@@ -39,6 +38,5 @@ namespace NetStoneMCP.Model
     {
         public int id { get; set; }
         public string? name { get; set; }
-        public List<StoreFilter>? filters { get; set; }
     }
 }
