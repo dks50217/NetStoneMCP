@@ -8,7 +8,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 # Build the MCP server
 dotnet build src/NetStoneMCP.csproj
 
-# Run the MCP server (SSE mode by default per appsettings.json)
+# Run the MCP server (Stdio by default)
 dotnet run --project src/NetStoneMCP.csproj
 
 # Run all tests
@@ -30,7 +30,7 @@ This is a .NET 10 MCP (Model Context Protocol) server that exposes FFXIV Lodesto
 
 ### Transport
 
-Controlled by `TransportType` in `src/appsettings.json`. `"SSE"` runs as an HTTP server (`app.MapMcp()`); anything else (or omitted) uses stdio transport for direct MCP client integration (e.g., Claude Desktop).
+`TransportType` or `TRANSPORT_TYPE` selects the mode. Command-line arguments override environment variables, which override appsettings.json. Stdio uses a generic host. Http serves Streamable HTTP at `/`. SSE additionally serves legacy `/sse` and `/message` endpoints.
 
 ### Tool/Service pattern
 

@@ -13,7 +13,9 @@ Add the server to your `claude_desktop_config.json`:
         "run",
         "--project",
         "C:\\path\\to\\NetStoneMCP\\src\\NetStoneMCP.csproj",
-        "--no-build"
+        "--no-build",
+        "--",
+        "--TransportType=Stdio"
       ]
     }
   }
@@ -22,15 +24,13 @@ Add the server to your `claude_desktop_config.json`:
 
 ### HTTP / SSE Mode (Cursor, VS Code, or Web Clients)
 
-Start NetStoneMCP in SSE transport mode:
+For Streamable HTTP, connect to `http://localhost:5000/` after starting the server.
 
 ```shell
-export TransportType=SSE
-dotnet run --project src/NetStoneMCP.csproj
+dotnet run --project src/NetStoneMCP.csproj -- --TransportType=Http
 ```
 
-The MCP SSE endpoint will be available at:
-`http://localhost:5000/sse`
+For the Discord bot in SSE mode or another legacy client, use `--TransportType=SSE` to also enable `http://localhost:5000/sse`.
 
 ### Custom WPF Client
 

@@ -20,7 +20,9 @@ namespace NetStoneMCP.Tests.Integration
     /// 實際啟動整個 server。單元測試抓不到的兩次事故：
     /// 升級 SDK 後 /sse 變 404、required + JsonIgnore 讓工具 schema 產生失敗導致 server 起不來。
     /// </summary>
-    public class ServerStartupTests
+    [TestFixture("SSE")]
+    [TestFixture("Http")]
+    public class ServerStartupTests(string transport)
     {
         private WebApplicationFactory<Program> _factory = null!;
         private HttpClient _client = null!;
@@ -28,10 +30,14 @@ namespace NetStoneMCP.Tests.Integration
         [OneTimeSetUp]
         public void SetUp()
         {
+            var common = new Mock<ICommonService>();
+            common.Setup(s => s.GetFFXIVTraditionalChineseLockServerStatus(It.IsAny<CancellationToken>()))
+                .ReturnsAsync("test status");
             _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b => b
-                .UseSetting("TransportType", "SSE")
-                // NetStone 初始化會連網下載資料，換成假的
-                .ConfigureTestServices(s => s.AddSingleton(new Mock<INetStoneService>().Object)));
+                .UseSetting("TransportType", transport)
+                .ConfigureTestServices(s => s
+                    .AddSingleton(new Mock<INetStoneService>().Object)
+                    .AddSingleton(common.Object)));
             _client = _factory.CreateClient();
         }
 
@@ -44,16 +50,29 @@ namespace NetStoneMCP.Tests.Integration
 
         private static StringContent Rpc(string json) => new(json, Encoding.UTF8, "application/json");
 
-        private async Task<JsonElement> PostAsync(string json, string? sessionId = null)
+        private const string StatusTool = "get_ffxiv_cht_lock_server";
+
+        private async Task<JsonElement> PostAsync(string json, string? sessionId = null, string? method = null, string? name = null)
         {
             using var req = new HttpRequestMessage(HttpMethod.Post, "/") { Content = Rpc(json) };
             req.Headers.Accept.ParseAdd("application/json");
             req.Headers.Accept.ParseAdd("text/event-stream");
-            if (sessionId != null) req.Headers.Add("Mcp-Session-Id", sessionId);
+            if (sessionId != null)
+            {
+                req.Headers.Add("Mcp-Session-Id", sessionId);
+                req.Headers.Add("MCP-Protocol-Version", "2025-06-18");
+            }
+            if (method != null)
+            {
+                req.Headers.Add("Mcp-Method", method);
+                req.Headers.Add("MCP-Protocol-Version", "2026-07-28");
+                if (name != null) req.Headers.Add("Mcp-Name", name);
+            }
             using var res = await _client.SendAsync(req);
-            Assert.IsTrue(res.IsSuccessStatusCode, $"{(int)res.StatusCode} {await res.Content.ReadAsStringAsync()}");
             var body = await res.Content.ReadAsStringAsync();
-            var data = body.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.StartsWith("data: "))?[6..] ?? body;
+            Assert.IsTrue(res.IsSuccessStatusCode, $"{(int)res.StatusCode} {body}");
+            if (method != null) Assert.IsFalse(res.Headers.Contains("Mcp-Session-Id"));
+            var data = body.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.StartsWith("data: {"))?[6..] ?? body;
             using var doc = JsonDocument.Parse(data);
             return doc.RootElement.Clone();
         }
@@ -75,17 +94,60 @@ namespace NetStoneMCP.Tests.Integration
             ack.Headers.Accept.ParseAdd("application/json");
             ack.Headers.Accept.ParseAdd("text/event-stream");
             ack.Headers.Add("Mcp-Session-Id", sessionId);
-            (await _client.SendAsync(ack)).Dispose();
+            ack.Headers.Add("MCP-Protocol-Version", "2025-06-18");
+            using var acknowledged = await _client.SendAsync(ack);
+            Assert.AreEqual(202, (int)acknowledged.StatusCode);
             return sessionId;
         }
 
         [Test]
-        public async Task StreamableHttp_ListsAllTools()
+        public async Task StreamableHttp_InitializeClientUsesToolsWithSession()
         {
             var sessionId = await InitializeAsync();
 
             var result = await PostAsync("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""", sessionId);
 
+            AssertTools(result);
+            var call = await PostAsync($$"""{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"{{StatusTool}}","arguments":{} } }""", sessionId);
+            AssertStatus(call);
+        }
+
+        [Test]
+        public async Task StreamableHttp_DiscoveryClientUsesToolsWithoutSession()
+        {
+            Task<JsonElement> SendAsync(int id, string method, string? name = null)
+            {
+                var parameters = new Dictionary<string, object>
+                {
+                    ["_meta"] = new Dictionary<string, object>
+                    {
+                        ["io.modelcontextprotocol/protocolVersion"] = "2026-07-28",
+                        ["io.modelcontextprotocol/clientInfo"] = new { name = "test", version = "1" },
+                        ["io.modelcontextprotocol/clientCapabilities"] = new { }
+                    }
+                };
+                if (name != null)
+                {
+                    parameters["name"] = name;
+                    parameters["arguments"] = new { };
+                }
+                var json = JsonSerializer.Serialize(new { jsonrpc = "2.0", id, method, @params = parameters });
+                return PostAsync(json, method: method, name: name);
+            }
+
+            var discovery = (await SendAsync(1, "server/discover")).GetProperty("result");
+            CollectionAssert.Contains(discovery.GetProperty("supportedVersions").EnumerateArray()
+                .Select(v => v.GetString()).ToArray(), "2026-07-28");
+            Assert.IsTrue(discovery.GetProperty("capabilities").TryGetProperty("tools", out _));
+            AssertTools(await SendAsync(2, "tools/list"));
+            AssertStatus(await SendAsync(3, "tools/call", StatusTool));
+        }
+
+        private static void AssertStatus(JsonElement response) =>
+            Assert.AreEqual("test status", response.GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString());
+
+        private static void AssertTools(JsonElement result)
+        {
             var names = result.GetProperty("result").GetProperty("tools").EnumerateArray()
                 .Select(t => t.GetProperty("name").GetString()).ToList();
             Assert.Greater(names.Count, 20);
@@ -95,13 +157,19 @@ namespace NetStoneMCP.Tests.Integration
         }
 
         [Test]
-        public async Task LegacySse_AnnouncesMessageEndpoint()
+        public async Task LegacySse_OnlyMappedInSseMode()
         {
-            // 公開 connector、docker-compose、兩個 sample 都連 /sse
+            // Docker Compose 的 Discord bot 仍透過 /sse 連線
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             using var req = new HttpRequestMessage(HttpMethod.Get, "/sse");
             req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
             using var res = await _client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+
+            if (transport == "Http")
+            {
+                Assert.AreEqual(404, (int)res.StatusCode);
+                return;
+            }
 
             Assert.AreEqual(200, (int)res.StatusCode, "/sse is not mapped (EnableLegacySse off?)");
             using var reader = new StreamReader(await res.Content.ReadAsStreamAsync(cts.Token));

@@ -1,8 +1,14 @@
 # Remote access (self-hosting)
 
-Run the server in SSE mode and set `MCP_EXTERNAL_PORT` to open a public port for remote MCP clients (Claude custom connectors, Claude Duet, Meta Muse). Every request on that port must be authenticated, either with an API key or through a Cloudflare Access login. Other ports stay unauthenticated, so keep them internal (the Discord bot uses one of them).
+Use `TransportType=Http` for Streamable HTTP. Choose `TransportType=SSE` when an older connector or the sample Discord bot also needs legacy SSE. Both modes accept Streamable HTTP at `/`.
 
-Expose only the external port, for example through a Cloudflare Tunnel. The connector URL is `https://<your-host>/sse`.
+Set `MCP_EXTERNAL_PORT` to the port on which the server receives traffic from your tunnel or reverse proxy. This setting enables authentication and rate limiting on that port. Configure the listener separately using `--urls` or `ASPNETCORE_URLS`. For example, with a tunnel running on the same host and an API key or Cloudflare Access already configured, use the following command.
+
+```sh
+MCP_EXTERNAL_PORT=5001 dotnet run --project src/NetStoneMCP.csproj -- --TransportType=Http --urls http://127.0.0.1:5001
+```
+
+Expose only the protected port. Other ports stay unauthenticated, so keep them internal. Use `https://<your-host>/` for Streamable HTTP or `https://<your-host>/sse` for legacy SSE in SSE mode.
 
 ## API keys
 

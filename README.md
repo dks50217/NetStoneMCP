@@ -3,7 +3,7 @@
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/dks50217/NetStoneMCP)
 [![.NET 10](https://img.shields.io/badge/.NET-10.0-512BD4?logo=dotnet)](https://dotnet.microsoft.com/)
 
-A .NET 10 [MCP](https://modelcontextprotocol.io/) server for Final Fantasy XIV. Works with Claude (Desktop, custom connectors, Duet), Cursor, ChatGPT and Discord bots, over **Stdio** or **HTTP/SSE**.
+A .NET 10 [MCP](https://modelcontextprotocol.io/) server for Final Fantasy XIV. Works with Claude (Desktop, custom connectors, Duet), Cursor, ChatGPT and Discord bots over **Stdio**, **Streamable HTTP** or **legacy SSE**.
 
 Data from [NetStone](https://github.com/xivapi/NetStone) (Lodestone), [PaissaDB](https://github.com/zhudotexe/FFXIV_PaissaHouse), [FFXIV Collect](https://ffxivcollect.com/), [XIVAPI v2](https://xivapi.com/), [Lodestone News](https://lodestonenews.com/), [Thaliak](https://thaliak.xiv.dev/) and the Square Enix Store.
 
@@ -20,24 +20,26 @@ A hosted instance is available for Claude, Claude Duet, Meta Muse and other MCP 
 
 ## Run it yourself
 
-**Claude Desktop (Stdio)** — `claude_desktop_config.json`:
+**Claude Desktop (Stdio)** — Run `dotnet build src/NetStoneMCP.csproj` once, then add this entry to `claude_desktop_config.json`.
 
 ```json
 {
   "mcpServers": {
     "netstone-mcp": {
       "command": "dotnet",
-      "args": ["run", "--project", "C:\\path\\to\\NetStoneMCP\\src\\NetStoneMCP.csproj", "--no-build"]
+      "args": ["run", "--project", "C:\\path\\to\\NetStoneMCP\\src\\NetStoneMCP.csproj", "--no-build", "--", "--TransportType=Stdio"]
     }
   }
 }
 ```
 
-**HTTP / SSE**:
+**Streamable HTTP** — Connect to `http://localhost:5000/`.
 
 ```bash
-TransportType=SSE dotnet run --project src/NetStoneMCP.csproj   # http://localhost:5000/sse
+dotnet run --project src/NetStoneMCP.csproj -- --TransportType=Http
 ```
+
+**Legacy SSE** — Use `--TransportType=SSE` for clients that require `http://localhost:5000/sse`. This also keeps Streamable HTTP available at `/`. Both HTTP modes support sessionless `server/discover` (2026-07-28) and session-based `initialize` clients.
 
 **Docker (server + Discord bot)**:
 
@@ -46,7 +48,7 @@ cp .env.example .env   # fill in OPENAI_API_KEY, DISCORD_BOT_KEY, MCP_API_KEY
 docker compose up -d --build
 ```
 
-**Remote access**: set `MCP_EXTERNAL_PORT` to open a public port where every request needs an API key or a Cloudflare Access (OAuth) login, rate limited per user. See [docs/remote-access.md](./docs/remote-access.md).
+**Remote access** — Configure an HTTP listener and set `MCP_EXTERNAL_PORT` to its port number to require an API key or a Cloudflare Access (OAuth) login and apply per-user rate limits. See [docs/remote-access.md](./docs/remote-access.md).
 
 ## Tools
 
@@ -61,9 +63,11 @@ docker compose up -d --build
 
 ## Configuration
 
+Transport selection uses command-line arguments first, then environment variables, then `appsettings.json` in the working directory. Within each source, `TransportType` takes precedence over `TRANSPORT_TYPE`. Values are case-insensitive. Stdio opens no HTTP listener and sends logs to stderr.
+
 | Variable | Default | Description |
 |---|---|---|
-| `TransportType` / `TRANSPORT_TYPE` | `Stdio` | `Stdio` or `SSE` |
+| `TransportType` / `TRANSPORT_TYPE` | `Stdio` | `Stdio`, `Http` (Streamable HTTP), or `SSE` (Streamable HTTP plus legacy SSE) |
 | `MCP_EXTERNAL_PORT` | *(none)* | Public port for remote clients; requires an API key or Cloudflare Access login |
 | `MCP_API_KEY` | *(none)* | Single API key for the external port (logged as `owner`) |
 | `MCP_API_KEYS_FILE` | *(none)* | JSON file of named keys ([format](./docs/remote-access.md#api-keys)). With no key or Access settings, the external port returns 503 |
