@@ -6,7 +6,6 @@ using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
-using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging.Abstractions;
 using NetStoneMCP.Model;
 using NetStoneMCP.Services;
@@ -17,6 +16,29 @@ namespace NetStoneMCP.Tests.Services
 {
     public class StoreServiceTests
     {
+        [Test]
+        public async Task Products_ReuseOnlyMatchingFilterCategoryAndLimit()
+        {
+            using var cache = new ToolCache();
+            var handler = new FakeHttpMessageHandler(req => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(req.RequestUri!.AbsolutePath.EndsWith("/categories")
+                    ? """{"categories":[{"id":1,"name":"Mounts"},{"id":2,"name":"Minions"}]}"""
+                    : """{"products":[]}""")
+            });
+            using var http = new HttpClient(handler);
+            var service = new StoreService(http, NullLogger<StoreService>.Instance, cache);
+            for (var i = 0; i < 2; i++)
+            {
+                await service.GetStoreNewItem();
+                await service.GetStoreNewItem(10);
+                await service.GetStoreOnSaleItem();
+                await service.GetStoreProduct("Mounts");
+                await service.GetStoreProduct("Minions");
+                Assert.AreEqual(6, handler.CallCount);
+            }
+        }
+
         [Test]
         public async Task GetStoreCategories_ReturnsList()
         {
@@ -59,7 +81,7 @@ namespace NetStoneMCP.Tests.Services
             });
             var client = new HttpClient(handler);
             var logger = new NullLogger<StoreService>();
-            var cache = new MemoryCache(new MemoryCacheOptions());
+            using var cache = new ToolCache();
             var service = new StoreService(client, logger, cache);
 
             var result1 = await service.GetStoreCategories();

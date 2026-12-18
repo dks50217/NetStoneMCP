@@ -96,7 +96,7 @@ The array tools are `get_data_center`, `get_world`, `ffxiv_get_topics`, `get_ffx
 
 `get_fc_members`, `search_ffxiv_collectable` and `get_ffxiv_achievement` accept a zero-based `offset` (default 0) and a `limit` of 1–50 (default 20). Invalid ranges return a tool error. Filters apply before pagination. The response includes the filtered `total`, the current `results` and `hasMore`. When `hasMore` is true, pass `nextOffset` as `offset` with the same filters. The last page omits `nextOffset`. An offset past the end returns an empty page with the same total.
 
-**Migration for FC clients** — `get_fc_members` now wraps the member array in `results`. Update callers that read the top-level array and follow `nextOffset` to retrieve the full roster. The server caches complete rosters for two minutes.
+**Migration for FC clients** — `get_fc_members` now wraps the member array in `results`. Update callers that read the top-level array and follow `nextOffset` to retrieve the full roster. The server caches complete rosters for two minutes by default.
 
 | Tool | Filters | Example arguments |
 |---|---|---|
@@ -115,17 +115,41 @@ An empty search result means the query succeeded with no matches. API failures a
 
 Each call can make up to 40 requests through the server's registered HTTP clients, including parallel recipe lookups. Item resolution uses one batch lookup for names and at most five fuzzy searches. Use exact English names or numeric IDs for large batches. NetStone initializes on the first Lodestone query and retries on the next query after an initialization failure. NetStone and Octokit manage their own HTTP calls. Cancelling stops the wait for those libraries, though an in-flight request can continue.
 
-XIVAPI caches unique name-to-ID matches, item searches and recipes for one day in process memory. A mixed batch looks up only uncached names. Concurrent requests for the same recipe or item search share a cache fill. Cancelling a waiting call leaves the ongoing lookup alone. Failed requests are retried on the next lookup.
+## Tool cache
+
+Each server process shares an in-memory cache across MCP sessions. Restarting the process clears it. Concurrent misses for the same key or identical batch share a request. Each caller keeps its own deadline. When the last caller leaves, the server cancels the lookup. Errors, null results and incomplete FC rosters are never cached.
+
+Character tools share name lookups by name and home world. They cache compact results by character ID. Explicit `includeBio=true` profile requests bypass the profile cache. XIVAPI caches only unique name-to-ID matches. Market and item batches request only missing entries. Market keys separate locations and listing counts.
+
+Set `McpCache__MaxEntries` to change the default limit of 4096 entries. A list counts as one entry, so memory use depends on response sizes. Set it to `0` to disable caching and request sharing. Each lifetime below is in seconds from insertion. A zero lifetime allows concurrent requests to share a lookup without retaining the result. Override settings with environment variables such as `McpCache__MarketSeconds=120` or in the `McpCache` section of `appsettings.json`. Restart the server to apply changes.
+
+| Setting | Default (seconds) | Data |
+|---|---:|---|
+| `CharacterIdSeconds` | 1800 | Character name and world to ID |
+| `ProfileSeconds`, `JobsSeconds` | 300 | Basic profile, job levels |
+| `MountsSeconds` | 600 | Mount count |
+| `RosterSeconds`, `HousingSeconds` | 120 | FC rosters, housing |
+| `MarketSeconds` | 60 | Universalis prices, listings and aggregate sales |
+| `WorldsSeconds` | 43200 | World and data center lists |
+| `XivapiSeconds` | 86400 | Items, name resolution and recipes |
+| `CollectSeconds` | 1800 | Collectables and achievements |
+| `StoreCategoriesSeconds` | 21600 | Store categories |
+| `StoreProductsSeconds` | 300 | Products by filter, category and limit |
+| `MaintenanceSeconds` | 300 | Maintenance |
+| `TopicsSeconds`, `VersionsSeconds` | 600 | News topics, game versions |
+| `PostSeconds` | 1800 | Individual news posts |
+| `ReleaseSeconds` | 900 | GitHub patch release |
 
 ## MCP activity logs
 
 Filter information-level logs by `NetStoneMCP.McpActivity`. For example, a recipe request with both the ID and recipe cached can produce this entry.
 
 ```text
-MCP tools/call client=muse tool=get_item_recipes outcome=ok elapsedMs=2 httpRequests=0
+MCP tools/call client=muse tool=get_item_recipes outcome=ok elapsedMs=2 httpRequests=0 cacheHits=2 cacheMisses=0
 ```
 
 - Tool calls report `ok`, `error`, `timeout` or `cancelled`. The HTTP count covers the registered HTTP clients subject to the per-call budget. NetStone and Octokit are excluded.
+- `cacheHits` and `cacheMisses` count lookups, including individual batch entries. Joining an ongoing lookup counts as a miss. Only the initiating call counts the shared HTTP request.
 - The server also records incoming `server/discover`, `tools/list`, `resources/list`, `resources/templates/list`, `resources/read`, `prompts/list` and `prompts/get` requests. An entry indicates an attempt. Clients may skip discovery for capabilities the server does not advertise, so missing entries cannot establish lack of support.
 - Labels such as `muse`, `claude-duet` and `claude` are derived from self-reported client names. A generic Claude name cannot identify Duet. These activity entries omit raw client names, arguments, URIs and results. Other SDK and application log categories have their own settings.
 

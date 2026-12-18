@@ -1,4 +1,3 @@
-using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 using NetStoneMCP.Model;
 using Octokit;
@@ -23,28 +22,25 @@ namespace NetStoneMCP.Services
     public class CustomService : ICustomService
     {
         private readonly ILogger<CustomService>? _logger;
-        private readonly IMemoryCache? _cache;
+        private readonly ToolCache _cache;
         private readonly IGitHubClient _githubClient;
         private const string CacheKey = "GitHub_LastRelease_FFXIVChnTextPatch";
 
         public CustomService(
             ILogger<CustomService>? logger = null, 
-            IMemoryCache? cache = null, 
+            ToolCache? cache = null,
             IGitHubClient? githubClient = null)
         {
             _logger = logger;
-            _cache = cache;
+            _cache = cache ?? ToolCache.Disabled;
             _githubClient = githubClient ?? new GitHubClient(new ProductHeaderValue("GitHubUpdateChecker"));
         }
 
-        public async Task<GithubReleaseDto?> GetGithubLastReleaseAsync(CancellationToken cancellationToken = default)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (_cache != null && _cache.TryGetValue(CacheKey, out GithubReleaseDto? cached) && cached != null)
-            {
-                return cached;
-            }
+        public Task<GithubReleaseDto?> GetGithubLastReleaseAsync(CancellationToken cancellationToken = default)
+            => _cache.GetAsync(CacheKey, _cache.Settings.ReleaseSeconds, LoadGithubLastReleaseAsync, cancellationToken);
 
+        private async Task<GithubReleaseDto?> LoadGithubLastReleaseAsync(CancellationToken cancellationToken)
+        {
             string targetUsername = "dks50217";
             string targetRepositoryName = "FFXIVChnTextPatch-MC";
 
@@ -66,7 +62,6 @@ namespace NetStoneMCP.Services
                     PublishedAt = releases.PublishedAt,
                 };
 
-                _cache?.Set(CacheKey, dto, TimeSpan.FromMinutes(15));
                 return dto;
             }
             catch (NotFoundException) { return null; }

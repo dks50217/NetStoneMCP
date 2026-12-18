@@ -1,4 +1,3 @@
-using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using NetStoneMCP.Model;
@@ -22,7 +21,7 @@ namespace NetStoneMCP.Services
     {
         private readonly HttpClient _http;
         private readonly ILogger<ThaliakService>? _logger;
-        private readonly IMemoryCache? _cache;
+        private readonly ToolCache _cache;
         private readonly string _endPoint;
         private readonly string[] _slugs;
 
@@ -39,11 +38,11 @@ namespace NetStoneMCP.Services
             ["6cfeab11"] = "ex5 (Dawntrail)"
         };
 
-        public ThaliakService(HttpClient http, ILogger<ThaliakService>? logger = null, IMemoryCache? cache = null)
+        public ThaliakService(HttpClient http, ILogger<ThaliakService>? logger = null, ToolCache? cache = null)
         {
             _http = http;
             _logger = logger;
-            _cache = cache;
+            _cache = cache ?? ToolCache.Disabled;
             _endPoint = "https://thaliak.xiv.dev/graphql/";
             _slugs = new[]
             {
@@ -57,14 +56,11 @@ namespace NetStoneMCP.Services
             };
         }
 
-        public async Task<IReadOnlyList<LatestVersionDto>> GetLatestVersionsAsync(CancellationToken cancellationToken = default)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (_cache != null && _cache.TryGetValue(CacheKey, out IReadOnlyList<LatestVersionDto>? cached) && cached != null)
-            {
-                return cached;
-            }
+        public Task<IReadOnlyList<LatestVersionDto>> GetLatestVersionsAsync(CancellationToken cancellationToken = default)
+            => _cache.GetAsync(CacheKey, _cache.Settings.VersionsSeconds, LoadLatestVersionsAsync, cancellationToken);
 
+        private async Task<IReadOnlyList<LatestVersionDto>> LoadLatestVersionsAsync(CancellationToken cancellationToken)
+        {
             if (_slugs is null || _slugs.Length == 0)
                 return Array.Empty<LatestVersionDto>();
 
@@ -85,7 +81,6 @@ namespace NetStoneMCP.Services
                     list.Add(new LatestVersionDto(slug, ver, name));
                 }
 
-                _cache?.Set(CacheKey, (IReadOnlyList<LatestVersionDto>)list, TimeSpan.FromMinutes(10));
                 return list;
             }
             catch (Exception ex) when (UpstreamException.ShouldWrap(ex, cancellationToken))

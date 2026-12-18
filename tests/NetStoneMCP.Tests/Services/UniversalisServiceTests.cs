@@ -50,13 +50,48 @@ namespace NetStoneMCP.Tests.Services
             Assert.IsNull(result);
         }
 
-        private static (UniversalisService service, FakeHttpMessageHandler handler) CreateRouted(System.Func<string, string> bodyForUrl)
+        private static (UniversalisService service, FakeHttpMessageHandler handler) CreateRouted(
+            System.Func<string, string> bodyForUrl, ToolCache? cache = null)
         {
             var handler = new FakeHttpMessageHandler(req => new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent(bodyForUrl(req.RequestUri!.ToString()), Encoding.UTF8, "application/json")
             });
-            return (new UniversalisService(new HttpClient(handler), new NullLogger<UniversalisService>()), handler);
+            return (new UniversalisService(new HttpClient(handler), new NullLogger<UniversalisService>(), cache), handler);
+        }
+
+        [Test]
+        public async Task CachedMarkets_SeparateScopeAndListingDepthAndFetchOnlyMissingItems()
+        {
+            using var cache = new ToolCache();
+            var urls = new List<string>();
+            var (service, handler) = CreateRouted(url =>
+            {
+                urls.Add(url);
+                return url.Contains("/2?") ? """{"itemID":2}""" : """{"itemID":1}""";
+            }, cache);
+            await service.GetMarketAsync("Mana", 1);
+            await service.GetMarketsAsync("Mana", [1]);
+            await service.GetMarketsAsync("Mana", [1], listings: 20);
+            await service.GetMarketsAsync("Gaia", [1]);
+            var rows = await service.GetMarketsAsync(" mana ", [1, 2, 1]);
+            Assert.AreEqual(2, rows.Count);
+            Assert.AreEqual(5, handler.CallCount);
+            StringAssert.Contains("/mana/2?listings=0", urls.Last());
+            await service.GetMarketsAsync("Mana", [2, 1]);
+            Assert.AreEqual(5, handler.CallCount);
+        }
+
+        [Test]
+        public async Task InvalidBatch_DoesNotPublishEarlierRows()
+        {
+            using var cache = new ToolCache();
+            var (service, handler) = CreateRouted(url => url.Contains("/1,2?")
+                ? """{"items":{"1":{"itemID":1},"2":{"itemID":99}}}"""
+                : """{"itemID":1}""", cache);
+            Assert.ThrowsAsync<UpstreamException>(() => service.GetMarketsAsync("Mana", [1, 2]));
+            await service.GetMarketsAsync("Mana", [1]);
+            Assert.AreEqual(2, handler.CallCount);
         }
 
         [Test]
@@ -143,11 +178,12 @@ namespace NetStoneMCP.Tests.Services
                 } }
                 """;
             var urls = new List<string>();
+            using var cache = new ToolCache();
             var (service, handler) = CreateRouted(url =>
             {
                 urls.Add(url);
                 return url.EndsWith("/worlds") ? worlds : url.EndsWith("/data-centers") ? dataCenters : url.Contains("/aggregated/") ? aggregated : listings;
-            });
+            }, cache);
 
             var report = await service.GetArbitrageAsync("home", new[] { 100, 102, 103 });
             Assert.IsFalse(report!.IsPartial);
@@ -172,7 +208,11 @@ namespace NetStoneMCP.Tests.Services
             Assert.AreEqual(0, result[2].ExpectedDailyProfit);
             Assert.AreEqual(4740, result[2].ProfitPerUnit);
 
+            result[0].Name = "caller-specific name";
+            var repeat = await service.GetArbitrageAsync("Home", [100, 102, 103], top: 1);
+            Assert.IsNull(repeat!.Result.Single().Name);
             Assert.IsNull(await service.GetArbitrageAsync("Nowhere", new[] { 100 }));
+            Assert.AreEqual(4, handler.CallCount);
         }
     }
 }

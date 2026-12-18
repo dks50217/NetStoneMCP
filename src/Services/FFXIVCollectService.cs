@@ -1,4 +1,3 @@
-using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 using NetStoneMCP.Model;
 using System;
@@ -22,7 +21,7 @@ namespace NetStoneMCP.Services
     {
         private readonly HttpClient _httpClient;
         private readonly ILogger<FFXIVCollectService> _logger;
-        private readonly IMemoryCache? _cache;
+        private readonly ToolCache _cache;
         private readonly string _baseUrl = "https://ffxivcollect.com/api";
 
         private static readonly JsonSerializerOptions _jsonOptions = new()
@@ -30,38 +29,29 @@ namespace NetStoneMCP.Services
             PropertyNameCaseInsensitive = true
         };
 
-        public FFXIVCollectService(HttpClient httpClient, ILogger<FFXIVCollectService> logger, IMemoryCache? cache = null)
+        public FFXIVCollectService(HttpClient httpClient, ILogger<FFXIVCollectService> logger, ToolCache? cache = null)
         {
             _httpClient = httpClient;
             _logger = logger;
-            _cache = cache;
+            _cache = cache ?? ToolCache.Disabled;
         }
 
-        private async Task<IEnumerable<T>?> SearchEndpointAsync<T>(string endpoint, string name, CancellationToken cancellationToken = default)
+        private Task<IEnumerable<T>?> SearchEndpointAsync<T>(string endpoint, string name, CancellationToken cancellationToken = default)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var cacheKey = $"Collect_{endpoint}_{name.Trim().ToLowerInvariant()}";
-            if (_cache != null && _cache.TryGetValue(cacheKey, out IEnumerable<T>? cached) && cached != null)
-            {
-                return cached;
-            }
+            name = name.Trim();
+            return _cache.GetAsync(("Collect", endpoint, name.ToUpperInvariant()), _cache.Settings.CollectSeconds,
+                ct => LoadSearchEndpointAsync<T>(endpoint, name, ct), cancellationToken);
+        }
 
+        private async Task<IEnumerable<T>?> LoadSearchEndpointAsync<T>(string endpoint, string name, CancellationToken cancellationToken)
+        {
             try
             {
                 var queryParam = Uri.EscapeDataString(name);
                 var url = $"{_baseUrl}/{endpoint}?name_en_or_name_ja_or_name_fr_or_name_de_cont={queryParam}";
 
                 var response = await _httpClient.GetFromJsonAsync<CollectSearchResultDto<T>>(url, _jsonOptions, cancellationToken);
-                var results = response?.Results;
-
-                if (results != null)
-                {
-                    var list = results.ToList();
-                    _cache?.Set(cacheKey, (IEnumerable<T>)list, TimeSpan.FromMinutes(30));
-                    return list;
-                }
-
-                throw new InvalidDataException();
+                return response?.Results?.ToList() ?? throw new InvalidDataException();
             }
             catch (Exception ex) when (UpstreamException.ShouldWrap(ex, cancellationToken))
             {

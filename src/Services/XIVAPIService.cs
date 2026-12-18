@@ -1,4 +1,3 @@
-using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 using NetStoneMCP.Model;
 using System;
@@ -23,47 +22,27 @@ namespace NetStoneMCP.Services
     {
         private readonly HttpClient _httpClient;
         private readonly ILogger<XIVAPIService> _logger;
-        private readonly IMemoryCache? _cache;
+        private readonly ToolCache _cache;
 
         private readonly string _endPoint = "https://v2.xivapi.com/api";
-        // 物品名稱、配方只在遊戲改版時變動，快取一天
-        private static readonly TimeSpan StaticDataTtl = TimeSpan.FromDays(1);
         // XIVAPI 是志工維運、沒有公開 rate limit；整個程序同時最多 4 個請求，避免配方樹並行展開時爆量
         // ponytail: 單一程序內的限制，多實例部署時要改成共用的限流
         private static readonly SemaphoreSlim Throttle = new(4);
-        // Bounded locks shared by all typed clients. Waiters recheck the cache with their own cancellation token.
-        private static readonly SemaphoreSlim[] CacheLocks = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
-        private static SemaphoreSlim CacheLock(string key) => CacheLocks[(uint)key.GetHashCode() % CacheLocks.Length];
         private const string ItemCacheKeyPrefix = "Xivapi_Item_";
         private const string RecipeCacheKeyPrefix = "Xivapi_Recipe_";
 
-        public XIVAPIService(HttpClient httpClient, ILogger<XIVAPIService> logger, IMemoryCache? cache = null)
+        public XIVAPIService(HttpClient httpClient, ILogger<XIVAPIService> logger, ToolCache? cache = null)
         {
             _httpClient = httpClient;
             _logger = logger;
-            _cache = cache;
+            _cache = cache ?? ToolCache.Disabled;
         }
 
-        private async Task<IEnumerable<T>?> CachedAsync<T>(string key, Func<Task<List<T>>> load, CancellationToken ct)
-        {
-            ct.ThrowIfCancellationRequested();
-            if (_cache is null) return await load();
-            if (_cache.TryGetValue(key, out List<T>? cached)) return cached;
-            var gate = CacheLock(key);
-            await gate.WaitAsync(ct);
-            try
-            {
-                if (_cache.TryGetValue(key, out cached)) return cached;
-                return _cache.Set(key, await load(), StaticDataTtl);
-            }
-            finally { gate.Release(); }
-        }
-
-        public Task<IEnumerable<XivapiResult>?> GetItemIdByNameAsync(string itemName, CancellationToken cancellationToken = default)
+        public async Task<IEnumerable<XivapiResult>?> GetItemIdByNameAsync(string itemName, CancellationToken cancellationToken = default)
         {
             itemName = itemName.Trim();
-            return CachedAsync($"{ItemCacheKeyPrefix}{itemName.ToLowerInvariant()}",
-                () => SearchItemsAsync(itemName, cancellationToken), cancellationToken);
+            return await _cache.GetAsync(ItemCacheKeyPrefix + itemName.ToLowerInvariant(), _cache.Settings.XivapiSeconds,
+                ct => SearchItemsAsync(itemName, ct), cancellationToken);
         }
 
         private async Task<List<XivapiResult>> SearchItemsAsync(string itemName, CancellationToken cancellationToken)
@@ -83,8 +62,9 @@ namespace NetStoneMCP.Services
             }
         }
 
-        public Task<IEnumerable<XivapiRecipeResultDto>?> GetRecipesByItemIdAsync(int itemId, CancellationToken cancellationToken = default)
-            => CachedAsync($"{RecipeCacheKeyPrefix}{itemId}", () => LoadRecipesAsync(itemId, cancellationToken), cancellationToken);
+        public async Task<IEnumerable<XivapiRecipeResultDto>?> GetRecipesByItemIdAsync(int itemId, CancellationToken cancellationToken = default)
+            => await _cache.GetAsync(RecipeCacheKeyPrefix + itemId, _cache.Settings.XivapiSeconds,
+                ct => LoadRecipesAsync(itemId, ct), cancellationToken);
 
         private async Task<List<XivapiRecipeResultDto>> LoadRecipesAsync(int itemId, CancellationToken cancellationToken)
         {
@@ -155,14 +135,15 @@ namespace NetStoneMCP.Services
             foreach (var raw in items.Select(i => i.Trim()).Where(i => i.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase))
             {
                 if (int.TryParse(raw, out var id)) result.Resolved[raw] = new ItemInformationDto { ItemId = id, Name = null };
-                else if (_cache != null && _cache.TryGetValue(ExactKey(raw), out XivapiResult? cached) && cached != null)
-                    result.Resolved[raw] = ToDto(cached);
                 else names.Add(raw);
             }
             if (names.Count == 0) return result;
 
             // XIVAPI 多個條件之間是 OR，一次請求比對全部名稱；= 有分大小寫。名稱裡的引號拿掉，避免改到查詢語法
-            var exact = await FindExactAsync(names, cancellationToken);
+            var exact = await _cache.GetBatchAsync<string, List<XivapiResult>>(names, ExactKey,
+                missing => ("ExactBatch", System.Text.Json.JsonSerializer.Serialize(missing.Order(StringComparer.Ordinal))),
+                _cache.Settings.XivapiSeconds, FindExactAsync, cancellationToken,
+                cacheable: hits => hits.Count == 1, comparer: StringComparer.OrdinalIgnoreCase);
 
             const int maxFuzzySearches = 5;
             var fuzzySearches = 0;
@@ -182,7 +163,7 @@ namespace NetStoneMCP.Services
                         result.Unresolved[name] = fuzzy.Take(5).Select(ToDto).ToList();
                         continue;
                     }
-                    if (hits.Count == 1) _cache?.Set(ExactKey(name), hits[0], StaticDataTtl);
+                    if (hits.Count == 1) _cache.Store(ExactKey(name), hits, _cache.Settings.XivapiSeconds);
                 }
                 if (hits.Count == 1) result.Resolved[name] = ToDto(hits[0]);
                 else result.Unresolved[name] = hits.Take(5).Select(ToDto).ToList();
@@ -192,19 +173,10 @@ namespace NetStoneMCP.Services
 
         private async Task<Dictionary<string, List<XivapiResult>>> FindExactAsync(List<string> names, CancellationToken ct)
         {
-            // A batch holds one lock only. Release it before starting any fuzzy searches.
-            var gate = _cache is null ? null : CacheLock(ExactKey(names[0]));
-            if (gate != null) await gate.WaitAsync(ct);
             try
             {
                 var matches = new Dictionary<string, List<XivapiResult>>(StringComparer.OrdinalIgnoreCase);
-                var missing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var name in names)
-                {
-                    if (_cache != null && _cache.TryGetValue(ExactKey(name), out XivapiResult? hit) && hit != null) matches[name] = [hit];
-                    else missing.Add(name);
-                }
-                if (missing.Count == 0) return matches;
+                var missing = names.ToHashSet(StringComparer.OrdinalIgnoreCase);
                 var query = string.Join(' ', missing.Select(n => $"Name=\"{n.Replace("\"", "")}\""));
                 var url = $"{_endPoint}/search?sheets=Item&fields=Name&limit=100&query={Uri.EscapeDataString(query)}";
                 var rows = (await GetJsonAsync<XivapiSearchResultDto>(url, ct))?.Results ?? throw new InvalidDataException();
@@ -212,7 +184,6 @@ namespace NetStoneMCP.Services
                     .GroupBy(row => row.Fields.Name, StringComparer.OrdinalIgnoreCase))
                 {
                     var hits = group.DistinctBy(row => row.RowId).ToList();
-                    if (hits.Count == 1) _cache?.Set(ExactKey(group.Key), hits[0], StaticDataTtl);
                     matches[group.Key] = hits;
                 }
                 return matches;
@@ -222,7 +193,6 @@ namespace NetStoneMCP.Services
                 _logger.LogError(ex, "Error resolving {Count} item names", names.Count);
                 throw new UpstreamException("XIVAPI", ex);
             }
-            finally { gate?.Release(); }
         }
 
         private async Task<T?> GetJsonAsync<T>(string url, CancellationToken cancellationToken)

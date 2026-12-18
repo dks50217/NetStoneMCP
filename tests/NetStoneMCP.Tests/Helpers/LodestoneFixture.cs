@@ -6,6 +6,8 @@ using NetStone.Definitions.Model.CWLS;
 using NetStone.Definitions.Model.Linkshell;
 using NetStone.Model.Parseables.Character;
 using NetStone.Model.Parseables.Character.ClassJob;
+using NetStone.Model.Parseables.Character.Collectable;
+using NetStone.Model.Parseables.Search.Character;
 using NetStone.Model.Parseables.CWLS;
 using NetStone.Model.Parseables.Linkshell;
 using NetStone.Model.Parseables.Search.CWLS;
@@ -72,6 +74,21 @@ internal static class LodestoneFixture
             .ReturnsAsync(new CrossworldLinkshellSearchEntry(client, search, new CrossworldLinkshellSearchEntryDefinition { Id = id }));
         service.Setup(s => s.GetCrossworldLinkshell("77", It.IsAny<CancellationToken>()))
             .ReturnsAsync(new LodestoneCrossworldLinkshell(client, members, definitions, "77"));
+    }
+
+    public static HtmlNode SetUpCharacter(Mock<INetStoneService> service, string memberId)
+    {
+        var linkId = new DefinitionsPack { Selector = "a", Attribute = "href", PerlBasedRegex = @"(\d+)" };
+        var memberNode = HtmlNode.CreateNode($"<div><a href='/character/{memberId}/'>Tataru Taru</a><i>Captain</i><b>Leader</b></div>");
+        var match = new CharacterSearchEntry(null!, memberNode, new CharacterSearchEntryDefinition { Id = linkId });
+        var mounts = new CharacterCollectable(HtmlNode.CreateNode("<div><span>Chocobo</span></div>"),
+            new CharacterMountDefinition { Mounts = new() { Root = new() { Selector = "span" } } });
+
+        service.Setup(s => s.GetCharacterId("Tataru Taru", "Tonberry", It.IsAny<CancellationToken>())).ReturnsAsync(match);
+        service.Setup(s => s.GetCharacterInfo(memberId, It.IsAny<CancellationToken>())).ReturnsAsync(Character(memberId));
+        service.Setup(s => s.GetCharacterClassJob(memberId, It.IsAny<CancellationToken>())).ReturnsAsync(Jobs());
+        service.Setup(s => s.GetCharacterMount(memberId, It.IsAny<CancellationToken>())).ReturnsAsync(mounts);
+        return memberNode;
     }
 
     public static LodestoneCharacter Character(string id)

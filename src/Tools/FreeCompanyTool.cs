@@ -1,4 +1,3 @@
-using Microsoft.Extensions.Caching.Memory;
 using ModelContextProtocol.Server;
 using NetStoneMCP.Services;
 using NetStoneMCP.Model;
@@ -11,7 +10,7 @@ using System.Threading.Tasks;
 namespace NetStoneMCP.Tools
 {
     [McpServerToolType]
-    public class FreeCompanyTool(INetStoneService netStone, IMemoryCache cache)
+    public class FreeCompanyTool(INetStoneService netStone, ToolCache cache)
     {
         [McpServerTool(Name = "get_fc_information", Title = "Free Company",
             UseStructuredContent = true, ReadOnly = true, Destructive = false, OpenWorld = true)]
@@ -55,12 +54,15 @@ namespace NetStoneMCP.Tools
         }
 
         // Lodestone paginates independently of the MCP client. Cache only complete, compact rosters.
-        private async Task<List<FcMemberDto>?> GetRosterAsync(string name, string world, CancellationToken ct)
+        private Task<List<FcMemberDto>?> GetRosterAsync(string name, string world, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
             var key = ("FcRoster", name.ToUpperInvariant(), world.ToUpperInvariant());
-            if (cache.TryGetValue(key, out List<FcMemberDto>? cached)) return cached;
+            return cache.GetAsync(key, cache.Settings.RosterSeconds, token => LoadRosterAsync(name, world, token), ct);
+        }
 
+        private async Task<List<FcMemberDto>?> LoadRosterAsync(string name, string world, CancellationToken ct)
+        {
             var id = (await netStone.GetFCInformation(name, world, ct))?.Id;
             if (string.IsNullOrEmpty(id)) return null;
 
@@ -85,7 +87,7 @@ namespace NetStoneMCP.Tools
             {
                 throw new UpstreamException("Lodestone", ex);
             }
-            return cache.Set(key, members, TimeSpan.FromMinutes(2));
+            return members;
         }
     }
 }

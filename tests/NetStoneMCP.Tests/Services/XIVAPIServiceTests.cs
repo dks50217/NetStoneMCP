@@ -5,7 +5,6 @@ using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
-using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging.Abstractions;
 using NetStoneMCP.Model;
 using NetStoneMCP.Services;
@@ -183,7 +182,7 @@ namespace NetStoneMCP.Tests.Services
         [Test]
         public async Task DuplicateExactNames_KeepCandidatesAndNeverCacheAnArbitraryId()
         {
-            using var cache = new MemoryCache(new MemoryCacheOptions());
+            using var cache = new ToolCache();
             var handler = new FakeHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent("""
@@ -202,7 +201,7 @@ namespace NetStoneMCP.Tests.Services
         [Test]
         public async Task CachedNames_OnlySendMissingNamesInTheNextBatch()
         {
-            using var cache = new MemoryCache(new MemoryCacheOptions());
+            using var cache = new ToolCache();
             var queries = new List<string>();
             var handler = new FakeHttpMessageHandler(request =>
             {
@@ -241,7 +240,7 @@ namespace NetStoneMCP.Tests.Services
         [Test]
         public async Task ConcurrentRecipeRequests_ShareWorkAndAllowIndividualCancellation()
         {
-            using var cache = new MemoryCache(new MemoryCacheOptions());
+            using var cache = new ToolCache();
             var handler = new PendingRecipes();
             using var http = new HttpClient(handler);
             var first = new XIVAPIService(http, NullLogger<XIVAPIService>.Instance, cache);
@@ -261,7 +260,7 @@ namespace NetStoneMCP.Tests.Services
         [Test]
         public async Task FailedRecipeLookup_CanBeRetried()
         {
-            using var cache = new MemoryCache(new MemoryCacheOptions());
+            using var cache = new ToolCache();
             var fail = true;
             var handler = new FakeHttpMessageHandler(_ => fail
                 ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)

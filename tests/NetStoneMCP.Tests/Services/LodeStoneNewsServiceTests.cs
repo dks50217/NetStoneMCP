@@ -6,7 +6,6 @@ using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
-using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging.Abstractions;
 using NetStoneMCP.Model;
 using NetStoneMCP.Services;
@@ -38,7 +37,7 @@ namespace NetStoneMCP.Tests.Services
             });
             var client = new HttpClient(handler);
             var logger = NullLogger<LodeStoneNewsService>.Instance;
-            var cache = new MemoryCache(new MemoryCacheOptions());
+            using var cache = new ToolCache();
             var service = new LodeStoneNewsService(client, logger, cache);
 
             var res1 = await service.GetCurrentMaintenances();
@@ -95,7 +94,7 @@ namespace NetStoneMCP.Tests.Services
                 Content = new StringContent(json, Encoding.UTF8, "application/json")
             });
             var client = new HttpClient(handler);
-            var cache = new MemoryCache(new MemoryCacheOptions());
+            using var cache = new ToolCache();
             var service = new LodeStoneNewsService(client, cache: cache);
 
             var res1 = await service.GetPost("p123");

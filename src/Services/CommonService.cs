@@ -1,5 +1,4 @@
 using HtmlAgilityPack;
-using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 using NetStoneMCP.Model;
 using System;
@@ -26,29 +25,25 @@ namespace NetStoneMCP.Services
     {
         private readonly ILogger<CommonService> _logger;
         private readonly HttpClient _httpClient;
-        private readonly IMemoryCache? _cache;
+        private readonly ToolCache _cache;
         private readonly string _endPoint = "https://paissadb.zhu.codes/worlds";
         private readonly string _chtEndPoint = "https://www.ffxiv.com.tw";
 
         private const string WorldsCacheKey = "ffxiv_worlds_cache";
         private const string DataCentersCacheKey = "ffxiv_datacenters_cache";
-        private static readonly TimeSpan CacheDuration = TimeSpan.FromHours(12);
 
-        public CommonService(HttpClient httpClient, ILogger<CommonService> logger, IMemoryCache? cache = null)
+        public CommonService(HttpClient httpClient, ILogger<CommonService> logger, ToolCache? cache = null)
         {
             _httpClient = httpClient;
             _logger = logger;
-            _cache = cache;
+            _cache = cache ?? ToolCache.Disabled;
         }
 
-        public async Task<IEnumerable<DataCenterDto>?> GetDataCenter(CancellationToken cancellationToken = default)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (_cache != null && _cache.TryGetValue(DataCentersCacheKey, out List<DataCenterDto>? cachedDataCenters) && cachedDataCenters != null)
-            {
-                return cachedDataCenters;
-            }
+        public Task<IEnumerable<DataCenterDto>?> GetDataCenter(CancellationToken cancellationToken = default)
+            => _cache.GetAsync(DataCentersCacheKey, _cache.Settings.WorldsSeconds, LoadDataCenter, cancellationToken);
 
+        private async Task<IEnumerable<DataCenterDto>?> LoadDataCenter(CancellationToken cancellationToken)
+        {
             try
             {
                 var worlds = await GetWorlds(cancellationToken);
@@ -64,7 +59,6 @@ namespace NetStoneMCP.Services
                     })
                     .ToList();
 
-                _cache?.Set(DataCentersCacheKey, dataCenters, CacheDuration);
                 return dataCenters;
             }
             catch (Exception ex) when (UpstreamException.ShouldWrap(ex, cancellationToken))
@@ -74,14 +68,11 @@ namespace NetStoneMCP.Services
             }
         }
 
-        public async Task<IEnumerable<WorldDto>?> GetWorlds(CancellationToken cancellationToken = default)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (_cache != null && _cache.TryGetValue(WorldsCacheKey, out List<WorldDto>? cachedWorlds) && cachedWorlds != null)
-            {
-                return cachedWorlds;
-            }
+        public Task<IEnumerable<WorldDto>?> GetWorlds(CancellationToken cancellationToken = default)
+            => _cache.GetAsync(WorldsCacheKey, _cache.Settings.WorldsSeconds, LoadWorlds, cancellationToken);
 
+        private async Task<IEnumerable<WorldDto>?> LoadWorlds(CancellationToken cancellationToken)
+        {
             try
             {
                 using var response = await _httpClient.GetAsync(_endPoint, cancellationToken);
@@ -92,11 +83,6 @@ namespace NetStoneMCP.Services
                 {
                     PropertyNameCaseInsensitive = true
                 });
-
-                if (worlds != null)
-                {
-                    _cache?.Set(WorldsCacheKey, worlds, CacheDuration);
-                }
 
                 return worlds ?? throw new InvalidDataException();
             }

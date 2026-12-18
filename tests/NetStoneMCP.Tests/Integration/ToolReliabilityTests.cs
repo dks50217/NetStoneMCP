@@ -36,6 +36,7 @@ public class ToolReliabilityTests
         _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b => b
             .UseSetting("TransportType", "Http")
             .UseSetting("MCP_TOOL_TIMEOUT_SECONDS", "1")
+            .UseSetting("McpCache:MarketSeconds", "0")
             .ConfigureTestServices(s => s.AddSingleton<ILoggerProvider>(_activity).ConfigureHttpClientDefaults(client =>
                 client.ConfigurePrimaryHttpMessageHandler(() => new TestApi(() => Interlocked.Increment(ref _requests))))));
         _client = _factory.CreateClient();
@@ -202,12 +203,14 @@ public class ToolReliabilityTests
     {
         _activity.Entries.Clear();
         await Call("get_item_by_name", new { name = "sensitive-search-term" });
+        await Call("get_item_by_name", new { name = "sensitive-search-term" });
         await Call("get_item_recipes", new { id = -42 });
         var logs = string.Join("\n", _activity.Entries);
         StringAssert.Contains("tools/call client=muse tool=get_item_by_name outcome=ok", logs);
-        StringAssert.Contains("httpRequests=1", logs);
+        StringAssert.Contains("httpRequests=1 cacheHits=0 cacheMisses=1", logs);
+        StringAssert.Contains("httpRequests=0 cacheHits=1 cacheMisses=0", logs);
         StringAssert.Contains("tool=get_item_recipes outcome=error", logs);
-        StringAssert.Contains("httpRequests=0", logs);
+        StringAssert.Contains("httpRequests=0 cacheHits=0 cacheMisses=0", logs);
         StringAssert.DoesNotContain("sensitive-search-term", logs);
         StringAssert.DoesNotContain("private-client-name", logs);
     }
@@ -288,6 +291,18 @@ public class ToolReliabilityTests
         Assert.IsFalse(result.TryGetProperty("isError", out var error) && error.GetBoolean());
         Assert.AreEqual("[]", result.GetProperty("content")[0].GetProperty("text").GetString());
         Assert.AreEqual(0, result.GetProperty("structuredContent").GetArrayLength());
+    }
+
+    [Test]
+    public async Task ConfiguredZeroMarketLifetime_RefetchesAcrossToolCalls()
+    {
+        var before = _requests;
+        for (var i = 0; i < 2; i++)
+        {
+            var price = await Call("get_market_price", new { worldOrDataCenter = "Gaia", item = "106" });
+            Assert.AreEqual(42, price.GetProperty("structuredContent").GetProperty("minPriceNQ").GetInt32());
+        }
+        Assert.AreEqual(2, _requests - before);
     }
 
     [Test]

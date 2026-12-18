@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -73,7 +74,8 @@ mcpBuilder.WithToolsFromAssembly(serializerOptions: new JsonSerializerOptions(Mo
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
 });
 
-builder.Services.AddMemoryCache();
+builder.Services.AddSingleton(builder.Configuration.GetSection("McpCache").Get<ToolCacheSettings>() ?? new());
+builder.Services.AddSingleton<ToolCache>();
 
 builder.Services.AddSingleton<INetStoneService, NetStoneService>();
 builder.Services.AddHttpClient<ICommonService, CommonService>(client =>

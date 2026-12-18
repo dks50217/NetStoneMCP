@@ -1,4 +1,3 @@
-using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using NetStoneMCP.Const;
@@ -25,7 +24,7 @@ namespace NetStoneMCP.Services
     {
         private readonly HttpClient _httpClient;
         private readonly ILogger<PaissaHouseService>? _logger;
-        private readonly IMemoryCache? _cache;
+        private readonly ToolCache _cache;
         private readonly string _endPoint = "https://paissadb.zhu.codes/worlds";
 
         private const string CacheKeyPrefix = "Paissa_HouseList_";
@@ -33,22 +32,18 @@ namespace NetStoneMCP.Services
         public PaissaHouseService(
             HttpClient httpClient, 
             ILogger<PaissaHouseService>? logger = null,
-            IMemoryCache? cache = null)
+            ToolCache? cache = null)
         {
             _httpClient = httpClient;
             _logger = logger;
-            _cache = cache;
+            _cache = cache ?? ToolCache.Disabled;
         }
 
-        public async Task<IEnumerable<PaissaHouseDto>?> GetHouseList(int id, CancellationToken cancellationToken = default)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var cacheKey = $"{CacheKeyPrefix}{id}";
-            if (_cache != null && _cache.TryGetValue(cacheKey, out IEnumerable<PaissaHouseDto>? cached) && cached != null)
-            {
-                return cached;
-            }
+        public Task<IEnumerable<PaissaHouseDto>?> GetHouseList(int id, CancellationToken cancellationToken = default)
+            => _cache.GetAsync(CacheKeyPrefix + id, _cache.Settings.HousingSeconds, ct => LoadHouseList(id, ct), cancellationToken);
 
+        private async Task<IEnumerable<PaissaHouseDto>?> LoadHouseList(int id, CancellationToken cancellationToken)
+        {
             try
             {
                 using var response = await _httpClient.GetAsync($"{_endPoint}/{id}", cancellationToken);
@@ -90,7 +85,6 @@ namespace NetStoneMCP.Services
                         }))
                     .ToList();
 
-                _cache?.Set(cacheKey, (IEnumerable<PaissaHouseDto>)list, TimeSpan.FromMinutes(2));
 
                 return list;
             }
