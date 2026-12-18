@@ -98,3 +98,8 @@ Transport selection uses command-line arguments first, then environment variable
 dotnet build src/NetStoneMCP.sln
 dotnet test src/NetStoneMCP.sln
 ```
+
+## Disclaimer
+
+NetStone.MCP is an unofficial fan project and is not affiliated with or endorsed by Square Enix.
+FINAL FANTASY is a registered trademark of Square Enix Holdings Co., Ltd. FINAL FANTASY XIV © SQUARE ENIX.
