@@ -92,6 +92,9 @@ public static class SlashCommands
         return sb.ToString();
     }
 
+    // 用中文搜尋時有 nameZh（繁中名稱），優先顯示
+    public static string CollectableName(JsonElement c) => Str(c, "nameZh") ?? Str(c, "name") ?? "";
+
     private static string FormatCollectable(string category, JsonElement d)
     {
         var results = d.TryGetProperty("results", out var r) && r.ValueKind == JsonValueKind.Array ? r.EnumerateArray().ToList() : [];
@@ -99,7 +102,8 @@ public static class SlashCommands
 
         var c = results[0];
         var zh = Categories.FirstOrDefault(x => x.Value == category).ZhName ?? category;
-        var sb = new StringBuilder($"**{Str(c, "name")}**（{zh}{(Str(c, "patch") is { } patch ? $"，{patch} 版" : "")}）\n");
+        var english = Str(c, "nameZh") is null ? "" : $"{Str(c, "name")}，";
+        var sb = new StringBuilder($"**{CollectableName(c)}**（{english}{zh}{(Str(c, "patch") is { } patch ? $"，{patch} 版" : "")}）\n");
         if (c.TryGetProperty("sources", out var src) && src.ValueKind == JsonValueKind.Array && src.GetArrayLength() > 0)
             sb.AppendLine("取得方式：" + string.Join("；", src.EnumerateArray().Select(s => Str(s, "type") is { } t ? $"{Str(s, "text")}（{t}）" : Str(s, "text"))));
         var facts = new List<string>();
@@ -111,7 +115,7 @@ public static class SlashCommands
 
         var total = Num(d, "total") ?? results.Count;
         if (total > 1)
-            sb.AppendLine($"另外 {total - 1:0} 個符合：{string.Join("、", results.Skip(1).Select(x => Str(x, "name")))}{(total > results.Count ? "…" : "")}");
+            sb.AppendLine($"另外 {total - 1:0} 個符合：{string.Join("、", results.Skip(1).Select(CollectableName))}{(total > results.Count ? "…" : "")}");
         return sb.ToString();
     }
 

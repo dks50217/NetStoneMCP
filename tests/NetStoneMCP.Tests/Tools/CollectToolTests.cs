@@ -23,7 +23,7 @@ namespace NetStoneMCP.Tests.Tools
             service.Setup(s => s.SearchCollectablesAsync("mounts", name.Trim(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((IEnumerable<CollectItemDto>)items);
 
-            var page = await new CollectTool(service.Object).SearchCollectable("mounts", name);
+            var page = await new CollectTool(service.Object, Moq.Mock.Of<IXIVAPIService>()).SearchCollectable("mounts", name);
 
             Assert.AreEqual(356, page!.Total);
             Assert.AreEqual(expectedResults, page.Results.Count());
@@ -46,7 +46,7 @@ namespace NetStoneMCP.Tests.Tools
             var service = new Mock<IFFXIVCollectService>();
             service.Setup(s => s.SearchCollectablesAsync("mounts", "", It.IsAny<CancellationToken>())).ReturnsAsync(items);
 
-            var page = await new CollectTool(service.Object).SearchCollectable(
+            var page = await new CollectTool(service.Object, Moq.Mock.Of<IXIVAPIService>()).SearchCollectable(
                 "mounts", offset: offset, limit: limit, patch: "4.45", countOnly: false);
 
             Assert.AreEqual(51, page!.Total);
@@ -54,6 +54,28 @@ namespace NetStoneMCP.Tests.Tools
             if (size > 0) Assert.AreEqual((offset + 1) * 2, page.Results[0].Id);
             Assert.AreEqual(next, page.NextOffset);
             Assert.AreEqual(next.HasValue, page.HasMore);
+        }
+
+        [Test]
+        public async Task SearchCollectable_ChineseName_MatchesUnlockItemName()
+        {
+            var service = new Mock<IFFXIVCollectService>();
+            service.Setup(s => s.SearchCollectablesAsync("mounts", "", It.IsAny<System.Threading.CancellationToken>()))
+                .ReturnsAsync(new List<CollectItemDto>
+                {
+                    new() { Id = 1, Name = "Fat Cat", ItemId = 100 },
+                    new() { Id = 2, Name = "Fatter Cat", ItemId = 23983 },
+                    new() { Id = 3, Name = "No Item" },
+                });
+            var xivapi = new Mock<IXIVAPIService>();
+            xivapi.Setup(x => x.GetChineseNamesAsync(It.IsAny<System.Threading.CancellationToken>()))
+                .ReturnsAsync(new Dictionary<int, string> { [100] = "肥貓角笛", [23983] = "貓大胖角笛" });
+
+            var page = await new CollectTool(service.Object, xivapi.Object).SearchCollectable("坐騎", "貓大胖");
+
+            Assert.AreEqual(1, page!.Total);
+            Assert.AreEqual("Fatter Cat", page.Results!.Single().Name);
+            Assert.AreEqual("貓大胖角笛", page.Results!.Single().NameZh);
         }
 
         [Test]
@@ -69,7 +91,7 @@ namespace NetStoneMCP.Tests.Tools
             };
             var service = new Mock<IFFXIVCollectService>();
             service.Setup(s => s.SearchAchievementsAsync("", It.IsAny<CancellationToken>())).ReturnsAsync(items);
-            var tool = new CollectTool(service.Object);
+            var tool = new CollectTool(service.Object, Moq.Mock.Of<IXIVAPIService>());
 
             var page = await tool.GetAchievement(offset: 1, limit: 1, category: " battle ", patch: "7.0", countOnly: false);
             Assert.AreEqual(2, page!.Total);

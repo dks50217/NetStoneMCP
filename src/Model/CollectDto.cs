@@ -45,6 +45,10 @@ namespace NetStoneMCP.Model
         [JsonPropertyName("name")]
         public string Name { get; set; } = default!;
 
+        /// <summary>繁中名稱（取得道具的繁中名稱），只在用中文搜尋時回傳</summary>
+        [JsonPropertyName("nameZh"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? NameZh { get; set; }
+
         [JsonPropertyName("description")]
         public string? Description { get; set; }
 

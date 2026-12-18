@@ -377,7 +377,7 @@ async Task OnAutocompleteAsync(SocketAutocompleteInteraction a)
             var r = await CallToolAsync("search_ffxiv_collectable",
                 new() { ["category"] = category, ["name"] = input, ["limit"] = 25, ["countOnly"] = false }, cts.Token);
             if (r.IsError != true && r.StructuredContent is { } found && found.TryGetProperty("results", out var results))
-                names = results.EnumerateArray().Select(i => i.GetProperty("name").GetString() ?? "").Where(n => n != "").Distinct();
+                names = results.EnumerateArray().Select(NetStoneDiscordBot.SlashCommands.CollectableName).Where(n => n != "").Distinct();
         }
         else if (a.Data.Current.Name == "world")
         {

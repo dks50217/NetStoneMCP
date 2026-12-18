@@ -54,6 +54,16 @@ namespace NetStoneMCP.Tests.Services
         }
 
         [Test]
+        public void Format_Collectable_PrefersChineseName()
+        {
+            var data = JsonDocument.Parse("""{"total":1,"results":[{"name":"Fatter Cat","nameZh":"貓大胖角笛","patch":"4.45"}]}""").RootElement;
+
+            var text = SlashCommands.Format("collectable", new Dictionary<string, string> { ["category"] = "mounts", ["name"] = "貓大胖" }, data);
+
+            StringAssert.StartsWith("**貓大胖角笛**（Fatter Cat，坐騎，4.45 版）", text);
+        }
+
+        [Test]
         public void Format_Maintenance_UsesDiscordTimestamps()
         {
             Assert.AreEqual("目前沒有已公告的維護。", SlashCommands.Format("maintenance", new Dictionary<string, string>(),
