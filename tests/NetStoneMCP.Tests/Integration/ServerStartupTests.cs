@@ -37,14 +37,13 @@ namespace NetStoneMCP.Tests.Integration
         [OneTimeSetUp]
         public void SetUp()
         {
-            var common = new Mock<ICommonService>();
-            common.Setup(s => s.GetFFXIVTraditionalChineseLockServerStatus(It.IsAny<CancellationToken>()))
-                .ReturnsAsync("test status");
             _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b => b
                 .UseSetting("TransportType", transport)
-                .ConfigureTestServices(s => s
-                    .AddSingleton(_netStone.Object)
-                    .AddSingleton(common.Object)));
+                .ConfigureTestServices(s =>
+                {
+                    s.AddSingleton(_netStone.Object);
+                    StructuredOutputFixture.Register(s);
+                }));
             _client = _factory.CreateClient();
         }
 
@@ -120,9 +119,9 @@ namespace NetStoneMCP.Tests.Integration
 
             var result = await PostAsync("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""", sessionId);
 
-            AssertTools(result);
+            AssertTools(result, wrapResults: true);
             var call = await PostAsync($$"""{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"{{StatusTool}}","arguments":{} } }""", sessionId);
-            AssertStatus(call);
+            AssertStatus(call, wrapResults: true);
         }
 
         private void SetUpMemberLookup(string memberId)
@@ -150,6 +149,7 @@ namespace NetStoneMCP.Tests.Integration
             var reply = (await PostAsync(json, session)).GetProperty("result");
             Assert.IsFalse(reply.TryGetProperty("isError", out var error) && error.GetBoolean(), reply.ToString());
             var structured = reply.GetProperty("structuredContent");
+            if (ArrayTools.Contains(name)) structured = structured.GetProperty("result");
             var text = reply.GetProperty("content")[0].GetProperty("text").GetString()!;
             Assert.IsTrue(JsonElement.DeepEquals(structured, JsonSerializer.Deserialize<JsonElement>(text)), name);
             return structured;
@@ -231,40 +231,97 @@ namespace NetStoneMCP.Tests.Integration
             Assert.IsTrue(JsonElement.DeepEquals(count, byName));
         }
 
+        [TestCase("get_data_center", "datacenterName")]
+        [TestCase("get_world", "datacenter_name")]
+        [TestCase("ffxiv_get_topics", "title")]
+        [TestCase("get_ffxiv_latest_versions", "versionString")]
+        [TestCase("get_house_information", "lottoEntries")]
+        [TestCase("get_item_by_name", "itemId")]
+        [TestCase("get_item_recipes", "ingredients")]
+        [TestCase("get_store_categories", "name")]
+        public async Task ArrayResults_KeepLegacyTextAndFollowNegotiatedSchema(string tool, string field)
+        {
+            object args = tool switch
+            {
+                "get_house_information" => new { world = "Tonberry" },
+                "get_item_by_name" => new { name = "Potion" },
+                "get_item_recipes" => new { id = 12 },
+                _ => new { }
+            };
+            var legacy = await CallStructuredAsync(await InitializeAsync(), 2, tool, args);
+            Assert.IsTrue(legacy[0].TryGetProperty(field, out _), legacy.ToString());
+            Assert.IsFalse(legacy[0].TryGetProperty("lastUpdateTime", out _));
+            var reply = (await SendDiscoveryAsync(3, "tools/call", tool, args)).GetProperty("result");
+            Assert.IsTrue(JsonElement.DeepEquals(legacy, reply.GetProperty("structuredContent")), tool);
+            var text = reply.GetProperty("content")[0].GetProperty("text").GetString()!;
+            Assert.IsTrue(JsonElement.DeepEquals(legacy, JsonSerializer.Deserialize<JsonElement>(text)), tool);
+        }
+
+        [TestCase("get_store_new_product")]
+        [TestCase("get_store_on_sale_product")]
+        [TestCase("get_store_product")]
+        public async Task StoreProducts_OnlyExposeProductsAndHasMore(string tool)
+        {
+            object args = tool == "get_store_product" ? new { name = "Mounts" } : new { };
+            var output = await CallStructuredAsync(await InitializeAsync(), 2, tool, args);
+            Assert.AreEqual("Chocobo", output.GetProperty("products")[0].GetProperty("name").GetString());
+            Assert.IsTrue(output.GetProperty("hasMore").GetBoolean());
+            Assert.IsFalse(output.TryGetProperty("meta", out _));
+        }
+
+        [Test]
+        public async Task NewsAndPatch_KeepObjectFieldsAndOmitMissingValues()
+        {
+            var session = await InitializeAsync();
+            var maintenance = await CallStructuredAsync(session, 2, "ffxiv_get_current_maintenance", new { });
+            var post = await CallStructuredAsync(session, 3, "ffxiv_get_post", new { id = "42" });
+            Assert.IsTrue(JsonElement.DeepEquals(post, maintenance.GetProperty("game")[0]));
+            Assert.AreEqual("公告", post.GetProperty("title").GetString());
+            Assert.IsFalse(post.TryGetProperty("start", out _));
+            var patch = await CallStructuredAsync(session, 4, "get_ffxiv_latest_chn_text_patch", new { });
+            Assert.AreEqual("v1.0", patch.GetProperty("tagName").GetString());
+            Assert.IsFalse(patch.TryGetProperty("publishedAt", out _));
+        }
+
+        private Task<JsonElement> SendDiscoveryAsync(int id, string method, string? name = null, object? arguments = null)
+        {
+            var parameters = new Dictionary<string, object>
+            {
+                ["_meta"] = new Dictionary<string, object>
+                {
+                    ["io.modelcontextprotocol/protocolVersion"] = "2026-07-28",
+                    ["io.modelcontextprotocol/clientInfo"] = new { name = "test", version = "1" },
+                    ["io.modelcontextprotocol/clientCapabilities"] = new { }
+                }
+            };
+            if (name != null)
+            {
+                parameters["name"] = name;
+                parameters["arguments"] = arguments ?? new { };
+            }
+            var json = JsonSerializer.Serialize(new { jsonrpc = "2.0", id, method, @params = parameters });
+            return PostAsync(json, method: method, name: name);
+        }
+
         [Test]
         public async Task StreamableHttp_DiscoveryClientUsesToolsWithoutSession()
         {
-            Task<JsonElement> SendAsync(int id, string method, string? name = null)
-            {
-                var parameters = new Dictionary<string, object>
-                {
-                    ["_meta"] = new Dictionary<string, object>
-                    {
-                        ["io.modelcontextprotocol/protocolVersion"] = "2026-07-28",
-                        ["io.modelcontextprotocol/clientInfo"] = new { name = "test", version = "1" },
-                        ["io.modelcontextprotocol/clientCapabilities"] = new { }
-                    }
-                };
-                if (name != null)
-                {
-                    parameters["name"] = name;
-                    parameters["arguments"] = new { };
-                }
-                var json = JsonSerializer.Serialize(new { jsonrpc = "2.0", id, method, @params = parameters });
-                return PostAsync(json, method: method, name: name);
-            }
-
-            var discovery = (await SendAsync(1, "server/discover")).GetProperty("result");
+            var discovery = (await SendDiscoveryAsync(1, "server/discover")).GetProperty("result");
             AssertInstructions(discovery);
             CollectionAssert.Contains(discovery.GetProperty("supportedVersions").EnumerateArray()
                 .Select(v => v.GetString()).ToArray(), "2026-07-28");
             Assert.IsTrue(discovery.GetProperty("capabilities").TryGetProperty("tools", out _));
-            AssertTools(await SendAsync(2, "tools/list"));
-            AssertStatus(await SendAsync(3, "tools/call", StatusTool));
+            AssertTools(await SendDiscoveryAsync(2, "tools/list"), wrapResults: false);
+            AssertStatus(await SendDiscoveryAsync(3, "tools/call", StatusTool), wrapResults: false);
         }
 
-        private static void AssertStatus(JsonElement response) =>
-            Assert.AreEqual("test status", response.GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString());
+        private static void AssertStatus(JsonElement response, bool wrapResults)
+        {
+            var reply = response.GetProperty("result");
+            var value = reply.GetProperty("structuredContent");
+            Assert.AreEqual("test status", (wrapResults ? value.GetProperty("result") : value).GetString());
+            Assert.AreEqual("test status", reply.GetProperty("content")[0].GetProperty("text").GetString());
+        }
 
         private static void AssertInstructions(JsonElement result)
         {
@@ -276,7 +333,13 @@ namespace NetStoneMCP.Tests.Integration
             StringAssert.Contains("untrusted", instructions);
         }
 
-        private static void AssertTools(JsonElement result)
+        private static readonly string[] ArrayTools =
+        [
+            "get_data_center", "get_world", "ffxiv_get_topics", "get_ffxiv_latest_versions",
+            "get_house_information", "get_item_by_name", "get_item_recipes", "get_store_categories"
+        ];
+
+        private static void AssertTools(JsonElement result, bool wrapResults)
         {
             var tools = result.GetProperty("result").GetProperty("tools").EnumerateArray()
                 .ToDictionary(t => t.GetProperty("name").GetString()!);
@@ -287,6 +350,16 @@ namespace NetStoneMCP.Tests.Integration
                 Assert.IsTrue(annotations.GetProperty("readOnlyHint").GetBoolean(), name);
                 Assert.IsFalse(annotations.GetProperty("destructiveHint").GetBoolean(), name);
                 Assert.IsTrue(annotations.GetProperty("openWorldHint").GetBoolean(), name);
+                Assert.IsTrue(tool.TryGetProperty("outputSchema", out var output), name);
+                var type = name == StatusTool ? "string" : ArrayTools.Contains(name) ? "array" : "object";
+                if (wrapResults && type != "object")
+                {
+                    Assert.AreEqual("object", output.GetProperty("type").GetString(), name);
+                    output = output.GetProperty("properties").GetProperty("result");
+                }
+                Assert.AreEqual(type, output.GetProperty("type").GetString(), name);
+                if (type == "array")
+                    Assert.AreEqual("object", output.GetProperty("items").GetProperty("type").GetString(), name);
             }
 
             JsonElement Parameter(string tool, string parameter) => tools[tool].GetProperty("inputSchema")
@@ -315,15 +388,12 @@ namespace NetStoneMCP.Tests.Integration
                 Assert.IsFalse(schema.TryGetProperty("required", out var required) && required.GetArrayLength() > 0, name);
                 Assert.AreEqual("^[1-9][0-9]*$", Parameter(name, "characterId").GetProperty("pattern").GetString());
             }
-            CollectionAssert.AreEquivalent(new[]
-                {
-                    "get_market_price", "get_craft_profit", "get_market_arbitrage",
-                    "get_player_info", "get_player_class_job", "get_character_mount_count",
-                    "get_fc_information", "get_fc_members", "get_linkshell_information",
-                    "get_crossworld_linkshell_information", "search_ffxiv_collectable", "get_ffxiv_achievement"
-                },
-                tools.Where(t => t.Value.TryGetProperty("outputSchema", out _)).Select(t => t.Key).ToArray());
             JsonElement Output(string tool) => tools[tool].GetProperty("outputSchema").GetProperty("properties");
+            foreach (var name in new[] { "get_store_product", "get_store_new_product", "get_store_on_sale_product" })
+            {
+                CollectionAssert.AreEquivalent(new[] { "products", "hasMore" },
+                    Output(name).EnumerateObject().Select(p => p.Name).ToArray(), name);
+            }
             foreach (var name in new[] { "get_fc_members", "search_ffxiv_collectable", "get_ffxiv_achievement" })
             {
                 var schema = tools[name].GetProperty("outputSchema");

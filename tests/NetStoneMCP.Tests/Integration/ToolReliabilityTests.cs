@@ -120,6 +120,7 @@ public class ToolReliabilityTests
     private static void AssertToolError(JsonElement result, string expected)
     {
         Assert.IsTrue(result.GetProperty("isError").GetBoolean(), result.ToString());
+        Assert.IsFalse(result.TryGetProperty("structuredContent", out _));
         StringAssert.Contains(expected, result.GetProperty("content")[0].GetProperty("text").GetString());
         StringAssert.DoesNotContain("private upstream details", result.ToString());
     }
@@ -218,6 +219,7 @@ public class ToolReliabilityTests
         var result = await Call("get_item_by_name", new { name = "Absent" });
         Assert.IsFalse(result.TryGetProperty("isError", out var error) && error.GetBoolean());
         Assert.AreEqual("[]", result.GetProperty("content")[0].GetProperty("text").GetString());
+        Assert.AreEqual(0, result.GetProperty("structuredContent").GetArrayLength());
     }
 
     [Test]

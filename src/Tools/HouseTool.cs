@@ -20,7 +20,7 @@ namespace NetStoneMCP.Tools
         private readonly ILogger<HouseTool> _logger = logger;
 
         [McpServerTool(Name = "get_house_information", Title = "Housing plots",
-            ReadOnly = true, Destructive = false, OpenWorld = true)]
+            UseStructuredContent = true, ReadOnly = true, Destructive = false, OpenWorld = true)]
         [Description("Find available FFXIV plots with district, ward, plot, size, price and lottery entries.")]
         public async Task<IEnumerable<PaissaHouseDto>?> GetHouseInformation(
             [Description("World, e.g. Tonberry.")] string world,
