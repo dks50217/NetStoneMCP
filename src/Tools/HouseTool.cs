@@ -21,14 +21,18 @@ namespace NetStoneMCP.Tools
 
         [McpServerTool(Name = "get_house_information", Title = "Housing plots",
             UseStructuredContent = true, ReadOnly = true, Destructive = false, OpenWorld = true)]
-        [Description("Find available FFXIV plots with district, ward, plot, size, price and lottery entries.")]
+        [Description("Find available housing plots (空地) and lottery entries by world. Resolves the world internally.")]
         public async Task<IEnumerable<PaissaHouseDto>?> GetHouseInformation(
-            [Description("World, e.g. Tonberry.")] string world,
+            [Description("World name, e.g. Tonberry. An unambiguous prefix of at least 3 characters also works.")] string world,
             [Description("Data center, e.g. Elemental.")] string? dataCenter = null,
             CancellationToken cancellationToken = default
         )
         {
-            var worlds = await _commonService.GetWorlds(cancellationToken);
+            if (string.IsNullOrWhiteSpace(world))
+                throw new ModelContextProtocol.McpException("Provide a world name, e.g. Tonberry.");
+            world = world.Trim();
+            dataCenter = dataCenter?.Trim();
+            var worlds = (await _commonService.GetWorlds(cancellationToken))?.ToList();
 
             if (worlds is null) return null;
 
@@ -44,6 +48,15 @@ namespace NetStoneMCP.Tools
                     string.Equals(w.datacenter_name, world, StringComparison.OrdinalIgnoreCase));
             }
 
+            if (worldItem is null && world.Length >= 3)
+            {
+                var matches = worlds.Where(w => w.name.StartsWith(world, StringComparison.OrdinalIgnoreCase) &&
+                    (string.IsNullOrWhiteSpace(dataCenter) || string.Equals(w.datacenter_name, dataCenter, StringComparison.OrdinalIgnoreCase)))
+                    .Take(5).ToList();
+                if (matches.Count > 1)
+                    throw new ModelContextProtocol.McpException($"Ambiguous world. Specify the full name. Candidates include {string.Join(", ", matches.Select(w => w.name))}.");
+                worldItem = matches.SingleOrDefault();
+            }
             if (worldItem is null) throw new ModelContextProtocol.McpException("Unknown world or data center. Use get_world to check the names.");
 
             return await _paissaHouseService.GetHouseList(worldItem.id, cancellationToken);

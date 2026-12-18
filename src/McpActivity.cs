@@ -1,0 +1,41 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using ModelContextProtocol.Protocol;
+using ModelContextProtocol.Server;
+
+namespace NetStoneMCP;
+
+internal sealed class McpActivity
+{
+    // Observe requests even for capabilities this server does not advertise.
+    public static McpMessageHandler ObserveRequests(McpMessageHandler next) => (context, ct) =>
+    {
+        if (context.JsonRpcMessage is JsonRpcRequest request &&
+            request.Method is "server/discover" or "tools/list" or "resources/list" or "resources/templates/list"
+                or "resources/read" or "prompts/list" or "prompts/get")
+        {
+            context.Services?.GetService<ILogger<McpActivity>>()?.LogInformation(
+                "MCP {Method} client={Client}", request.Method, Client(context));
+        }
+        return next(context, ct);
+    };
+
+    public static void ToolCompleted(RequestContext<CallToolRequestParams> context, string outcome, TimeSpan elapsed, int requests)
+    {
+        var name = (context.MatchedPrimitive as McpServerTool)?.ProtocolTool.Name ?? "unknown";
+        context.Services?.GetService<ILogger<McpActivity>>()?.LogInformation(
+            "MCP {Method} client={Client} tool={Tool} outcome={Outcome} elapsedMs={ElapsedMs} httpRequests={HttpRequests}",
+            "tools/call", Client(context), name, outcome, (long)elapsed.TotalMilliseconds, requests);
+    }
+
+    // Client names are self-reported. Use bounded labels, never raw names, arguments, URIs or results.
+    private static string Client(MessageContext context)
+    {
+        var name = context.JsonRpcMessage.Context?.ClientInfo?.Name ?? context.Server.ClientInfo?.Name;
+        if (string.IsNullOrWhiteSpace(name)) return "unknown";
+        if (name.Contains("muse", StringComparison.OrdinalIgnoreCase)) return "muse";
+        if (name.Contains("claude", StringComparison.OrdinalIgnoreCase))
+            return name.Contains("duet", StringComparison.OrdinalIgnoreCase) ? "claude-duet" : "claude";
+        return "other";
+    }
+}

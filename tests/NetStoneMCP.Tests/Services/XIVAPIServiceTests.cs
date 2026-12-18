@@ -5,6 +5,7 @@ using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging.Abstractions;
 using NetStoneMCP.Model;
 using NetStoneMCP.Services;
@@ -177,6 +178,99 @@ namespace NetStoneMCP.Tests.Services
 
             Assert.CatchAsync<OperationCanceledException>(() => service.ResolveItemsAsync(["Potion", "Hi-Potion"], cts.Token));
             Assert.AreEqual(1, handler.CallCount);
+        }
+
+        [Test]
+        public async Task DuplicateExactNames_KeepCandidatesAndNeverCacheAnArbitraryId()
+        {
+            using var cache = new MemoryCache(new MemoryCacheOptions());
+            var handler = new FakeHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""
+                    {"results":[{"row_id":1,"fields":{"Name":"Ring"}},{"row_id":2,"fields":{"Name":"Ring"}}]}
+                    """)
+            });
+            var service = new XIVAPIService(new HttpClient(handler), NullLogger<XIVAPIService>.Instance, cache);
+            foreach (var name in new[] { "Ring", "ring" })
+            {
+                var result = await service.ResolveItemsAsync([name]);
+                Assert.IsEmpty(result.Resolved);
+                CollectionAssert.AreEquivalent(new[] { 1, 2 }, result.Unresolved[name].Select(c => c.ItemId));
+            }
+        }
+
+        [Test]
+        public async Task CachedNames_OnlySendMissingNamesInTheNextBatch()
+        {
+            using var cache = new MemoryCache(new MemoryCacheOptions());
+            var queries = new List<string>();
+            var handler = new FakeHttpMessageHandler(request =>
+            {
+                queries.Add(Uri.UnescapeDataString(request.RequestUri!.Query));
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(queries.Count == 1
+                        ? """{"results":[{"row_id":1,"fields":{"Name":"Potion"}}]}"""
+                        : """{"results":[{"row_id":2,"fields":{"Name":"Ether"}}]}""")
+                };
+            });
+            var service = new XIVAPIService(new HttpClient(handler), NullLogger<XIVAPIService>.Instance, cache);
+            await service.ResolveItemsAsync(["Potion"]);
+            var batch = await service.ResolveItemsAsync(["Ether", " POTION ", "potion", "3"]);
+            Assert.AreEqual(3, batch.Resolved.Count);
+            Assert.AreEqual(2, queries.Count);
+            StringAssert.Contains("Ether", queries[1]);
+            StringAssert.DoesNotContain("POTION", queries[1]);
+        }
+
+        private sealed class PendingRecipes : HttpMessageHandler
+        {
+            public int Calls;
+            public readonly TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            public readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+            {
+                Interlocked.Increment(ref Calls);
+                Started.TrySetResult();
+                await Release.Task.WaitAsync(ct);
+                return new(HttpStatusCode.OK) { Content = new StringContent("""{"results":[]}""") };
+            }
+        }
+
+        [Test]
+        public async Task ConcurrentRecipeRequests_ShareWorkAndAllowIndividualCancellation()
+        {
+            using var cache = new MemoryCache(new MemoryCacheOptions());
+            var handler = new PendingRecipes();
+            using var http = new HttpClient(handler);
+            var first = new XIVAPIService(http, NullLogger<XIVAPIService>.Instance, cache);
+            var second = new XIVAPIService(http, NullLogger<XIVAPIService>.Instance, cache);
+            using var cts = new CancellationTokenSource();
+            var initial = first.GetRecipesByItemIdAsync(42);
+            await handler.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var waiting = second.GetRecipesByItemIdAsync(42);
+            var cancelled = second.GetRecipesByItemIdAsync(42, cts.Token);
+            cts.Cancel();
+            handler.Release.TrySetResult();
+            Assert.CatchAsync<OperationCanceledException>(() => cancelled);
+            await Task.WhenAll(initial, waiting);
+            Assert.AreEqual(1, handler.Calls);
+        }
+
+        [Test]
+        public async Task FailedRecipeLookup_CanBeRetried()
+        {
+            using var cache = new MemoryCache(new MemoryCacheOptions());
+            var fail = true;
+            var handler = new FakeHttpMessageHandler(_ => fail
+                ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+                : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"results":[]}""") });
+            var service = new XIVAPIService(new HttpClient(handler), NullLogger<XIVAPIService>.Instance, cache);
+            Assert.ThrowsAsync<UpstreamException>(() => service.GetRecipesByItemIdAsync(42));
+            fail = false;
+            Assert.IsEmpty((await service.GetRecipesByItemIdAsync(42))!);
+            Assert.AreEqual(2, handler.CallCount);
         }
 
         private class SlowHandler : HttpMessageHandler

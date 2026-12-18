@@ -5,6 +5,8 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using NUnit.Framework;
 
 namespace NetStoneMCP.Tests.Integration;
@@ -14,6 +16,19 @@ public class ToolReliabilityTests
     private WebApplicationFactory<Program> _factory = null!;
     private HttpClient _client = null!;
     private int _requests;
+    private readonly ActivityLogs _activity = new();
+
+    private sealed class ActivityLogs : ILoggerProvider, ILogger
+    {
+        public readonly System.Collections.Concurrent.ConcurrentQueue<string> Entries = new();
+        public ILogger CreateLogger(string categoryName) =>
+            categoryName == "NetStoneMCP.McpActivity" ? this : NullLogger.Instance;
+        public void Dispose() { }
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel level, EventId id, TState state, Exception? error, Func<TState, Exception?, string> format)
+            => Entries.Enqueue(format(state, error));
+    }
 
     [OneTimeSetUp]
     public void Start()
@@ -21,7 +36,7 @@ public class ToolReliabilityTests
         _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b => b
             .UseSetting("TransportType", "Http")
             .UseSetting("MCP_TOOL_TIMEOUT_SECONDS", "1")
-            .ConfigureTestServices(s => s.ConfigureHttpClientDefaults(client =>
+            .ConfigureTestServices(s => s.AddSingleton<ILoggerProvider>(_activity).ConfigureHttpClientDefaults(client =>
                 client.ConfigurePrimaryHttpMessageHandler(() => new TestApi(() => Interlocked.Increment(ref _requests))))));
         _client = _factory.CreateClient();
         _client.Timeout = TimeSpan.FromSeconds(8);
@@ -49,6 +64,15 @@ public class ToolReliabilityTests
                     """) };
             if (uri.Host == "v2.xivapi.com")
             {
+                var query = Uri.UnescapeDataString(uri.Query);
+                if (query.Contains("Name=\"Potion\"") || query.Contains("Name~\"Pot\""))
+                    return new(HttpStatusCode.OK) { Content = new StringContent("""
+                        {"results":[{"row_id":4551,"fields":{"Name":"Potion"}}]}
+                        """) };
+                if (uri.Query.Contains("ItemResult=4551"))
+                    return new(HttpStatusCode.OK) { Content = new StringContent("""
+                        {"results":[{"fields":{"ItemResult":{"value":4551,"fields":{"Name":"Potion"}},"AmountResult":3}}]}
+                        """) };
                 if (uri.Query.Contains("ItemResult=1200"))
                     return new(HttpStatusCode.OK) { Content = new StringContent("""
                         {"results":[{"fields":{"Ingredient":[{"value":2}],"AmountIngredient":[1]}}]}
@@ -98,7 +122,7 @@ public class ToolReliabilityTests
                 _meta = new Dictionary<string, object>
                 {
                     ["io.modelcontextprotocol/protocolVersion"] = "2026-07-28",
-                    ["io.modelcontextprotocol/clientInfo"] = new { name = "test", version = "1" },
+                    ["io.modelcontextprotocol/clientInfo"] = new { name = "Meta Muse private-client-name", version = "1" },
                     ["io.modelcontextprotocol/clientCapabilities"] = new { }
                 }
             }
@@ -126,6 +150,10 @@ public class ToolReliabilityTests
     }
 
     [TestCase("get_item_recipes", """{"id":0}""", "positive item ID")]
+    [TestCase("get_item_recipes", """{"name":" "}""", "positive item ID")]
+    [TestCase("get_item_recipes", """{"id":-1,"name":"Potion"}""", "positive item ID")]
+    [TestCase("get_item_by_name", """{"name":" "}""", "partial English")]
+    [TestCase("get_house_information", """{"world":" "}""", "world")]
     [TestCase("get_store_new_product", """{"limit":0}""", "limit")]
     [TestCase("get_store_on_sale_product", """{"limit":51}""", "limit")]
     [TestCase("get_store_product", """{"name":"Mounts","limit":-1}""", "limit")]
@@ -155,16 +183,56 @@ public class ToolReliabilityTests
         Assert.AreEqual(before, _requests);
     }
 
-    [Test]
-    public async Task CollectableAliasAndEmptyNameStillReturnCountOnly()
+    [TestCase("accessory")]
+    [TestCase("時尚配件")]
+    [TestCase("时尚配件")]
+    public async Task CollectableAliasAndEmptyNameStillReturnCountOnly(string category)
     {
-        var result = await Call("search_ffxiv_collectable", new { category = "accessory", name = "" });
+        var result = await Call("search_ffxiv_collectable", new { category, name = "" });
         var page = JsonSerializer.Deserialize<JsonElement>(result.GetProperty("content")[0].GetProperty("text").GetString()!);
         Assert.IsTrue(JsonElement.DeepEquals(result.GetProperty("structuredContent"), page));
         Assert.AreEqual(1, page.GetProperty("total").GetInt32());
         Assert.AreEqual(0, page.GetProperty("results").GetArrayLength());
         Assert.IsFalse(page.GetProperty("hasMore").GetBoolean());
         Assert.IsFalse(page.TryGetProperty("nextOffset", out _));
+    }
+
+    [Test]
+    public async Task ActivityLog_RecordsToolOutcomeAndRequestCountWithoutRawInput()
+    {
+        _activity.Entries.Clear();
+        await Call("get_item_by_name", new { name = "sensitive-search-term" });
+        await Call("get_item_recipes", new { id = -42 });
+        var logs = string.Join("\n", _activity.Entries);
+        StringAssert.Contains("tools/call client=muse tool=get_item_by_name outcome=ok", logs);
+        StringAssert.Contains("httpRequests=1", logs);
+        StringAssert.Contains("tool=get_item_recipes outcome=error", logs);
+        StringAssert.Contains("httpRequests=0", logs);
+        StringAssert.DoesNotContain("sensitive-search-term", logs);
+        StringAssert.DoesNotContain("private-client-name", logs);
+    }
+
+    [Test]
+    public async Task RecipeName_ResolvesOnceAndSharesCachedRecipeWithId()
+    {
+        var before = _requests;
+        var response = await Call("get_item_recipes", new { name = " Potion " });
+        var recipes = response.GetProperty("structuredContent");
+        Assert.AreEqual(3, recipes[0].GetProperty("amountResult").GetInt32());
+        Assert.AreEqual(2, _requests - before);
+        var byName = await Call("get_item_recipes", new { name = "potion" });
+        var byId = await Call("get_item_recipes", new { id = 4551, name = "Ignored" });
+        Assert.IsTrue(JsonElement.DeepEquals(recipes, byName.GetProperty("structuredContent")));
+        Assert.IsTrue(JsonElement.DeepEquals(recipes, byId.GetProperty("structuredContent")));
+        Assert.AreEqual(2, _requests - before);
+    }
+
+    [Test]
+    public async Task PartialRecipeName_SuggestsIdsWithoutGuessing()
+    {
+        var before = _requests;
+        AssertToolError(await Call("get_item_recipes", new { name = "Pot" }), "Potion (4551)");
+        Assert.AreEqual(2, _requests - before);
     }
 
     [Test]

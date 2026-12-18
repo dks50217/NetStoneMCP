@@ -22,6 +22,7 @@ namespace NetStoneMCP.Tests.Tools
                 var worlds = new List<WorldDto>
                 {
                     new() { id = 72, name = "Tonberry", datacenter_id = 1, datacenter_name = "Elemental" },
+                    new() { id = 73, name = "Tonbridge", datacenter_id = 2, datacenter_name = "Gaia" },
                     new() { id = 69, name = "Bahamut", datacenter_id = 2, datacenter_name = "Gaia" }
                 };
                 return Task.FromResult<IEnumerable<WorldDto>?>(worlds);
@@ -50,6 +51,24 @@ namespace NetStoneMCP.Tests.Tools
                 }
                 return Task.FromResult<IEnumerable<PaissaHouseDto>?>(null);
             }
+        }
+
+        [TestCase(" TonbE ", null)]
+        [TestCase("ton", " Elemental ")]
+        public async Task WorldPrefix_MatchesOnlyWithinRequestedDataCenter(string world, string? dc)
+        {
+            var tool = new HouseTool(new FakePaissaHouseService(), new FakeCommonService(), NullLogger<HouseTool>.Instance);
+            var result = await tool.GetHouseInformation(world, dc);
+            Assert.AreEqual(1, result!.Count());
+        }
+
+        [Test]
+        public void AmbiguousWorldPrefix_ListsCandidatesWithoutPickingOne()
+        {
+            var tool = new HouseTool(new FakePaissaHouseService(), new FakeCommonService(), NullLogger<HouseTool>.Instance);
+            var error = Assert.ThrowsAsync<ModelContextProtocol.McpException>(() => tool.GetHouseInformation("Ton"));
+            StringAssert.Contains("Tonberry", error!.Message);
+            StringAssert.Contains("Tonbridge", error.Message);
         }
 
         [Test]

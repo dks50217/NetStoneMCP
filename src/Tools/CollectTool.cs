@@ -21,7 +21,9 @@ namespace NetStoneMCP.Tools
             UseStructuredContent = true, ReadOnly = true, Destructive = false, OpenWorld = true)]
         [Description("Find acquisition sources, patch and ownership on FFXIV Collect. Spells are Blue Mage spells, fashions are accessories, orchestrions are music rolls.")]
         public async Task<SearchPage<CollectItemDto>?> SearchCollectable(
-            [AllowedValues("mounts", "minions", "emotes", "hairstyles", "orchestrions", "spells", "bardings", "fashions")] string category,
+            [AllowedValues("mounts", "minions", "emotes", "hairstyles", "orchestrions", "spells", "bardings", "fashions",
+                "坐騎", "寵物", "情感動作", "髮型", "樂譜", "青魔法", "陸行鳥裝甲", "時尚配件",
+                "坐骑", "宠物", "情感动作", "发型", "乐谱", "陆行鸟装甲", "时尚配件")] string category,
             [Description(NameDescription)] string name = "",
             [Range(0, int.MaxValue), Description(Pagination.OffsetDescription)] int offset = 0,
             [Range(1, Pagination.MaxLimit)] int limit = Pagination.DefaultLimit,
@@ -30,10 +32,10 @@ namespace NetStoneMCP.Tools
             CancellationToken cancellationToken = default)
         {
             var page = new Pagination(offset, limit);
-            if (string.IsNullOrWhiteSpace(category) || FFXIVCollectService.NormalizeCategory(category) is null)
+            if (string.IsNullOrWhiteSpace(category) || FFXIVCollectService.NormalizeCategory(category) is not string endpoint)
                 throw new McpException($"Unknown category '{category}'. Use one of: {FFXIVCollectService.Categories}.");
 
-            var matches = await collectService.SearchCollectablesAsync(category, name.Trim(), cancellationToken);
+            var matches = await collectService.SearchCollectablesAsync(endpoint, name.Trim(), cancellationToken);
             patch = patch?.Trim();
             if (!string.IsNullOrEmpty(patch)) matches = matches?.Where(item => item.Patch == patch);
             return page.Apply(matches, countOnly ?? string.IsNullOrWhiteSpace(name));
