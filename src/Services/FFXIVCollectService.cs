@@ -78,14 +78,14 @@ namespace NetStoneMCP.Services
         /// <summary>接受單複數與 accessory 別名；不在白名單內回傳 null（避免任意字串進 URL 路徑）</summary>
         public static string? NormalizeCategory(string category) => category.Trim().ToLowerInvariant() switch
         {
-            "mount" or "mounts" => "mounts",
-            "minion" or "minions" => "minions",
-            "emote" or "emotes" => "emotes",
-            "hairstyle" or "hairstyles" => "hairstyles",
-            "orchestrion" or "orchestrions" => "orchestrions",
-            "spell" or "spells" => "spells",
-            "barding" or "bardings" => "bardings",
-            "fashion" or "fashions" or "accessory" or "accessories" => "fashions",
+            "mount" or "mounts" or "坐騎" or "坐骑" => "mounts",
+            "minion" or "minions" or "寵物" or "宠物" => "minions",
+            "emote" or "emotes" or "情感動作" or "情感动作" => "emotes",
+            "hairstyle" or "hairstyles" or "髮型" or "发型" => "hairstyles",
+            "orchestrion" or "orchestrions" or "樂譜" or "乐谱" => "orchestrions",
+            "spell" or "spells" or "青魔法" => "spells",
+            "barding" or "bardings" or "陸行鳥裝甲" or "陆行鸟装甲" => "bardings",
+            "fashion" or "fashions" or "accessory" or "accessories" or "時尚配件" or "时尚配件" => "fashions",
             _ => null
         };
 

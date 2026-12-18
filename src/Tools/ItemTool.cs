@@ -18,12 +18,13 @@ namespace NetStoneMCP.Tools
 
         [McpServerTool(Name = "get_item_by_name", Title = "Item search",
             UseStructuredContent = true, ReadOnly = true, Destructive = false, OpenWorld = true)]
-        [Description("Find up to 20 FFXIV item IDs and exact English names by partial name.")]
+        [Description("Find up to 20 candidates by partial English name. Skip this search if the item name or ID is known.")]
         public async Task<IEnumerable<ItemInformationDto>?> GetItemByName(
             [Description("Partial English name, e.g. Potion.")] string name,
             CancellationToken cancellationToken = default)
         {
-            var result = await _xivapiService.GetItemIdByNameAsync(name, cancellationToken);
+            if (string.IsNullOrWhiteSpace(name)) throw new ModelContextProtocol.McpException("Provide a partial English item name.");
+            var result = await _xivapiService.GetItemIdByNameAsync(name.Trim(), cancellationToken);
 
             if (result is null) return null;
 
@@ -37,13 +38,16 @@ namespace NetStoneMCP.Tools
 
         [McpServerTool(Name = "get_item_recipes", Title = "Item recipes",
             UseStructuredContent = true, ReadOnly = true, Destructive = false, OpenWorld = true)]
-        [Description("List recipes, job levels, yields and ingredients for an item ID.")]
+        [Description("List recipes, job levels, yields and ingredients by ID or exact English name. For profit estimates use get_craft_profit directly.")]
         public async Task<IEnumerable<XivapiRecipeResultDto>?> GetRecipesByItemId(
-            [Range(1, int.MaxValue), Description("Item ID from get_item_by_name.")] int id,
+            [Range(1, int.MaxValue), Description("Positive item ID. Takes precedence over name.")] int? id = null,
+            [Description("Exact English item name if id is omitted.")] string? name = null,
             CancellationToken cancellationToken = default)
         {
-            if (id < 1) throw new ModelContextProtocol.McpException("Provide a positive item ID from get_item_by_name.");
-            return await _xivapiService.GetRecipesByItemIdAsync(id, cancellationToken);
+            if (id is < 1 || (id is null && string.IsNullOrWhiteSpace(name)))
+                throw new ModelContextProtocol.McpException("Provide a positive item ID or an exact English item name.");
+            var itemId = id ?? (await _xivapiService.ResolveRequiredAsync([name!], cancellationToken))[0].ItemId;
+            return await _xivapiService.GetRecipesByItemIdAsync(itemId, cancellationToken);
         }
     }
 }

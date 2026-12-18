@@ -329,6 +329,9 @@ namespace NetStoneMCP.Tests.Integration
             StringAssert.Contains("characterId", instructions);
             StringAssert.Contains("nextOffset", instructions);
             StringAssert.Contains("get_craft_profit", instructions);
+            StringAssert.Contains("get_item_recipes", instructions);
+            StringAssert.Contains("get_house_information", instructions);
+            StringAssert.Contains("countOnly", instructions);
             StringAssert.Contains("isPartial", instructions);
             StringAssert.Contains("untrusted", instructions);
         }
@@ -366,8 +369,13 @@ namespace NetStoneMCP.Tests.Integration
                 .GetProperty("properties").GetProperty(parameter);
             var categories = Parameter("search_ffxiv_collectable", "category").GetProperty("enum")
                 .EnumerateArray().Select(v => v.GetString()).ToArray();
-            CollectionAssert.AreEquivalent(FFXIVCollectService.Categories.Split(", "), categories);
+            CollectionAssert.IsSubsetOf(FFXIVCollectService.Categories.Split(", "), categories);
+            CollectionAssert.Contains(categories, "坐騎");
+            Assert.IsTrue(categories.All(c => FFXIVCollectService.NormalizeCategory(c!) != null));
             Assert.AreEqual(1, Parameter("get_item_recipes", "id").GetProperty("minimum").GetInt32());
+            Assert.IsTrue(Parameter("get_item_recipes", "name").TryGetProperty("description", out _));
+            Assert.IsFalse(tools["get_item_recipes"].GetProperty("inputSchema").TryGetProperty("required", out var recipeRequired)
+                && recipeRequired.GetArrayLength() > 0);
             var items = Parameter("get_market_arbitrage", "items");
             Assert.AreEqual(1, items.GetProperty("minItems").GetInt32());
             Assert.AreEqual(100, items.GetProperty("maxItems").GetInt32());

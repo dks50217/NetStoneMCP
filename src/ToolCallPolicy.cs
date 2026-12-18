@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
@@ -11,9 +12,10 @@ internal static class ToolCallPolicy
     // Factory-created handlers are pooled. Keep the counter with the asynchronous
     // tool invocation so parallel recipe lookups share it, even across HTTP clients.
     private static readonly AsyncLocal<Budget?> Current = new();
+    private const int RequestLimit = 40;
     private sealed class Budget
     {
-        public int Remaining = 40;
+        public int Remaining = RequestLimit;
         public long RetryAfterSeconds;
     }
 
@@ -22,24 +24,35 @@ internal static class ToolCallPolicy
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             deadline.CancelAfter(timeout);
-            Current.Value = new Budget();
+            var budget = Current.Value = new Budget();
+            var started = Stopwatch.GetTimestamp();
+            var outcome = "error";
             try
             {
                 var result = await next(context, deadline.Token);
                 deadline.Token.ThrowIfCancellationRequested();
+                outcome = result.IsError == true ? "error" : "ok";
                 return result;
             }
             catch (OperationCanceledException) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
             {
+                outcome = "timeout";
                 return new CallToolResult
                 {
                     IsError = true,
                     Content = [new TextContentBlock { Text = "Tool timed out. Retry later or request fewer items." }]
                 };
             }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                outcome = "cancelled";
+                throw;
+            }
             finally
             {
                 Current.Value = null;
+                McpActivity.ToolCompleted(context, outcome, Stopwatch.GetElapsedTime(started),
+                    RequestLimit - Math.Max(0, budget.Remaining));
             }
         };
 

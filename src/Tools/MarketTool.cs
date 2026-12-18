@@ -29,7 +29,7 @@ namespace NetStoneMCP.Tools
             CancellationToken cancellationToken = default)
         {
             RequireMarketScope(worldOrDataCenter);
-            var id = (await ResolveAsync([item], cancellationToken))[0].ItemId;
+            var id = (await xivapiService.ResolveRequiredAsync([item], cancellationToken))[0].ItemId;
             return await universalisService.GetMarketAsync(worldOrDataCenter, id, cancellationToken)
                 ?? throw new McpException("Market not found. Check the world, data center or region and whether the item is marketable.");
         }
@@ -43,7 +43,7 @@ namespace NetStoneMCP.Tools
             CancellationToken cancellationToken = default)
         {
             RequireMarketScope(worldOrDataCenter);
-            var id = (await ResolveAsync([item], cancellationToken))[0].ItemId;
+            var id = (await xivapiService.ResolveRequiredAsync([item], cancellationToken))[0].ItemId;
             return await craftProfitService.GetCraftProfitAsync(worldOrDataCenter, id, cancellationToken);
         }
 
@@ -61,7 +61,7 @@ namespace NetStoneMCP.Tools
             if (items is null || items.Length is < 1 or > UniversalisService.MaxItemsPerRequest)
                 throw new McpException($"Provide 1 to {UniversalisService.MaxItemsPerRequest} items per call.");
 
-            var resolved = await ResolveAsync(items, cancellationToken);
+            var resolved = await xivapiService.ResolveRequiredAsync(items, cancellationToken);
             var report = await universalisService.GetArbitrageAsync(homeWorld, resolved.Select(r => r.ItemId), top, cancellationToken)
                 ?? throw new McpException($"Unknown world '{homeWorld}'. Use a world name from get_world.");
             var names = resolved.Where(r => r.Name != null).GroupBy(r => r.ItemId).ToDictionary(g => g.Key, g => g.First().Name);
@@ -73,23 +73,6 @@ namespace NetStoneMCP.Tools
         {
             if (string.IsNullOrWhiteSpace(scope))
                 throw new McpException("Specify a world, data center or region.");
-        }
-
-        /// <summary>名稱或 ID → 物品；有任何一個對不到就丟錯並附候選，讓 LLM 自己修正重試</summary>
-        private async Task<List<ItemInformationDto>> ResolveAsync(IEnumerable<string> items, CancellationToken cancellationToken)
-        {
-            if (items.Any(item => string.IsNullOrWhiteSpace(item) || (int.TryParse(item, out var id) && id < 1)))
-                throw new McpException("Each item must be an English name or a positive item ID.");
-            var result = await xivapiService.ResolveItemsAsync(items, cancellationToken);
-            if (result.Unresolved.Count > 0)
-            {
-                var problems = result.Unresolved.Select(u => u.Value.Count == 0
-                    ? $"'{u.Key}': no item found"
-                    : $"'{u.Key}': not an exact name, candidates: {string.Join(", ", u.Value.Select(c => $"{c.Name} ({c.ItemId})"))}");
-                throw new McpException($"{string.Join("; ", problems)}. Retry with an exact English item name or item ID.");
-            }
-            if (result.Resolved.Count == 0) throw new McpException("No item given.");
-            return result.Resolved.Values.ToList();
         }
     }
 }

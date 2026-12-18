@@ -67,7 +67,9 @@ All tools advertise read-only access to external data. The server sends shared g
 
 - `get_player_info`, `get_player_class_job` and `get_character_mount_count` accept `{"characterId":"12345678"}` or `{"name":"Tataru Taru","world":"Tonberry"}`. Omit `world` to search across worlds. A supplied ID takes precedence and must be a positive decimal string without leading zeros. An invalid ID returns a tool error.
 - To skip another name search, pass `results[].id` from `get_fc_members`, `members[].id` from a linkshell or `characterId` from `get_player_info` as `characterId` in the next call.
-- Supply an exact English name or a numeric ID **as a string** to market tools. For `get_item_recipes`, supply a positive integer ID.
+- For ingredients and yields, call `get_item_recipes` directly with `{"name":"Potion"}` or `{"id":4551}`. A supplied ID takes precedence and must be a positive integer. For prices or crafting profit, call `get_market_price` or `get_craft_profit` directly with an exact English name or a numeric ID **as a string**. Use `get_item_by_name` for partial names. If several IDs match, confirm the intended item before retrying with an ID.
+- For housing, call `get_house_information` with a world name. It accepts a unique prefix of at least three characters and an optional `dataCenter` to narrow the match. An ambiguous prefix returns up to five suggestions.
+- `search_ffxiv_collectable` accepts Chinese category aliases including 坐騎, 寵物, 情感動作, 髮型, 樂譜, 青魔法, 陸行鳥裝甲 and 時尚配件, plus their simplified forms. The item name search still uses FFXIV Collect's supported languages.
 - `get_market_arbitrage` accepts 1–100 items and a home world. Its `top` parameter accepts 1–200 rows (default 10) because each item can produce an NQ and an HQ row.
 - Store product tools accept a `limit` of 1–50 (default 10). Out-of-range values now return a tool error instead of being clamped.
 
@@ -112,6 +114,20 @@ An empty search result means the query succeeded with no matches. API failures a
 - `get_market_arbitrage` keeps the `structuredContent.result` array and adds `isPartial`, `warnings` and `missingItemIds`. An empty partial result only covers the items that could be compared. If no requested item has comparable data, the tool returns an error.
 
 Each call can make up to 40 requests through the server's registered HTTP clients, including parallel recipe lookups. Item resolution uses one batch lookup for names and at most five fuzzy searches. Use exact English names or numeric IDs for large batches. NetStone initializes on the first Lodestone query and retries on the next query after an initialization failure. NetStone and Octokit manage their own HTTP calls. Cancelling stops the wait for those libraries, though an in-flight request can continue.
+
+XIVAPI caches unique name-to-ID matches, item searches and recipes for one day in process memory. A mixed batch looks up only uncached names. Concurrent requests for the same recipe or item search share a cache fill. Cancelling a waiting call leaves the ongoing lookup alone. Failed requests are retried on the next lookup.
+
+## MCP activity logs
+
+Filter information-level logs by `NetStoneMCP.McpActivity`. For example, a recipe request with both the ID and recipe cached can produce this entry.
+
+```text
+MCP tools/call client=muse tool=get_item_recipes outcome=ok elapsedMs=2 httpRequests=0
+```
+
+- Tool calls report `ok`, `error`, `timeout` or `cancelled`. The HTTP count covers the registered HTTP clients subject to the per-call budget. NetStone and Octokit are excluded.
+- The server also records incoming `server/discover`, `tools/list`, `resources/list`, `resources/templates/list`, `resources/read`, `prompts/list` and `prompts/get` requests. An entry indicates an attempt. Clients may skip discovery for capabilities the server does not advertise, so missing entries cannot establish lack of support.
+- Labels such as `muse`, `claude-duet` and `claude` are derived from self-reported client names. A generic Claude name cannot identify Duet. These activity entries omit raw client names, arguments, URIs and results. Other SDK and application log categories have their own settings.
 
 ## Configuration
 
