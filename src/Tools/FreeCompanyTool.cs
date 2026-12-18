@@ -1,22 +1,19 @@
-using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Caching.Memory;
 using ModelContextProtocol.Server;
-using NetStone.Model.Parseables.FreeCompany.Members;
 using NetStone.Model.Parseables.Search.FreeCompany;
 using NetStoneMCP.Services;
 using NetStoneMCP.Model;
 using System.Collections.Generic;
 using System.Linq;
 using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
 using System.Threading.Tasks;
 
 namespace NetStoneMCP.Tools
 {
     [McpServerToolType]
-    public class FreeCompanyTool(INetStoneService netStone, ILogger<FreeCompanyTool> logger)
+    public class FreeCompanyTool(INetStoneService netStone, IMemoryCache cache)
     {
-        private readonly INetStoneService _netStoneService = netStone;
-        private readonly ILogger<FreeCompanyTool> _logger = logger;
-
         [McpServerTool(Name = "get_fc_information", Title = "Free Company",
             ReadOnly = true, Destructive = false, OpenWorld = true)]
         [Description("Find a Free Company (FC) by name and world.")]
@@ -26,27 +23,67 @@ namespace NetStoneMCP.Tools
             CancellationToken cancellationToken = default
         )
         {
-            return await _netStoneService.GetFCInformation(name, world, cancellationToken);
+            return await netStone.GetFCInformation(name, world, cancellationToken);
         }
 
         [McpServerTool(Name = "get_fc_members", Title = "FC members",
             ReadOnly = true, Destructive = false, OpenWorld = true)]
-        [Description("List FC members and ranks. Pass a member's id as characterId to character tools.")]
-        public async Task<IEnumerable<FcMemberDto>?> GetFCMembers(
+        [Description("List FC members and ranks. Pass results[].id as characterId to character tools.")]
+        public async Task<SearchPage<FcMemberDto>?> GetFCMembers(
             [Description("Free Company name.")] string name,
             [Description("World, e.g. Bahamut.")] string world,
-            CancellationToken cancellationToken = default
-        )
+            [Range(0, int.MaxValue), Description(Pagination.OffsetDescription)] int offset = 0,
+            [Range(1, Pagination.MaxLimit)] int limit = Pagination.DefaultLimit,
+            [Description("Part of a character name, case-insensitive.")] string? memberName = null,
+            [Description("Exact rank within the Free Company, case-insensitive.")] string? freeCompanyRank = null,
+            [Description("Exact Grand Company rank, case-insensitive.")] string? rank = null,
+            CancellationToken cancellationToken = default)
         {
-            var freeCompany = await _netStoneService.GetFCInformation(name, world, cancellationToken);
+            var page = new Pagination(offset, limit);
+            var members = await GetRosterAsync(name.Trim(), world.Trim(), cancellationToken);
+            if (members is null) return null;
 
-            if (freeCompany is null) return null;
+            memberName = memberName?.Trim();
+            freeCompanyRank = freeCompanyRank?.Trim();
+            rank = rank?.Trim();
+            return page.Apply(members.Where(m =>
+                (string.IsNullOrEmpty(memberName) || m.Name?.Contains(memberName, StringComparison.OrdinalIgnoreCase) == true) &&
+                (string.IsNullOrEmpty(freeCompanyRank) || string.Equals(m.FreeCompanyRank, freeCompanyRank, StringComparison.OrdinalIgnoreCase)) &&
+                (string.IsNullOrEmpty(rank) || string.Equals(m.Rank, rank, StringComparison.OrdinalIgnoreCase))));
+        }
 
-            if (string.IsNullOrEmpty(freeCompany.Id)) return null;
+        // Lodestone paginates independently of the MCP client. Cache only complete, compact rosters.
+        private async Task<List<FcMemberDto>?> GetRosterAsync(string name, string world, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            var key = ("FcRoster", name.ToUpperInvariant(), world.ToUpperInvariant());
+            if (cache.TryGetValue(key, out List<FcMemberDto>? cached)) return cached;
 
-            // NetStone 每位成員帶頭像與兩個階級圖示網址，佔 8 成；512 人的部隊原樣回傳約 5.7 萬 token
-            var members = await _netStoneService.GetFCMembers(freeCompany.Id, cancellationToken);
-            return members?.Select(m => new FcMemberDto(m.Name, m.Id, m.Rank, m.FreeCompanyRank)).ToList();
+            var id = (await netStone.GetFCInformation(name, world, ct))?.Id;
+            if (string.IsNullOrEmpty(id)) return null;
+
+            var members = new List<FcMemberDto>();
+            try
+            {
+                var page = await netStone.GetFCMembers(id, 1, ct);
+                if (page is null) return null;
+                if (!page.HasResults) return members;
+                var pages = page.NumPages;
+                if (pages < 1) throw new InvalidDataException();
+                for (var number = 1; number <= pages; number++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (number > 1) page = await netStone.GetFCMembers(id, number, ct);
+                    if (page is null || page.CurrentPage != number || page.NumPages != pages)
+                        throw new InvalidDataException();
+                    members.AddRange(page.Members.Select(m => new FcMemberDto(m.Name, m.Id, m.Rank, m.FreeCompanyRank)));
+                }
+            }
+            catch (Exception ex) when (UpstreamException.ShouldWrap(ex, ct))
+            {
+                throw new UpstreamException("Lodestone", ex);
+            }
+            return cache.Set(key, members, TimeSpan.FromMinutes(2));
         }
     }
 }

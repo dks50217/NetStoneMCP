@@ -66,11 +66,24 @@ docker compose up -d --build
 All tools advertise read-only access to external data. The server sends shared guidance through `initialize` and `server/discover`. Use `tools/list` for parameter names, allowed values and defaults.
 
 - `get_player_info`, `get_player_class_job` and `get_character_mount_count` accept `{"characterId":"12345678"}` or `{"name":"Tataru Taru","world":"Tonberry"}`. Omit `world` to search across worlds. A supplied ID takes precedence and must be a positive decimal string without leading zeros. An invalid ID returns a tool error.
-- To skip another name search, pass a member's `id` from `get_fc_members` or the top-level `characterId` from `get_player_info` as `characterId` in the next call.
+- To skip another name search, pass a member's `results[].id` from `get_fc_members` or the top-level `characterId` from `get_player_info` as `characterId` in the next call.
 - Supply an exact English name or a numeric ID **as a string** to market tools. For `get_item_recipes`, supply a positive integer ID.
 - `get_market_arbitrage` accepts 1–100 items and a home world. Its `top` parameter accepts 1–200 rows (default 10) because each item can produce an NQ and an HQ row.
 - Store product tools accept a `limit` of 1–50 (default 10). Out-of-range values now return a tool error instead of being clamped.
-- `search_ffxiv_collectable` lists canonical categories in its schema and still accepts existing aliases. For collectables and achievements, pass `"name": ""` for a count only. A named search returns the total and up to 20 matches.
+
+### Pagination and filters
+
+`get_fc_members`, `search_ffxiv_collectable` and `get_ffxiv_achievement` accept a zero-based `offset` (default 0) and a `limit` of 1–50 (default 20). Invalid ranges return a tool error. Filters apply before pagination. The response includes the filtered `total`, the current `results` and `hasMore`. When `hasMore` is true, pass `nextOffset` as `offset` with the same filters. The last page omits `nextOffset`. An offset past the end returns an empty page with the same total.
+
+**Migration for FC clients** — `get_fc_members` now wraps the member array in `results`. Update callers that read the top-level array and follow `nextOffset` to retrieve the full roster. The server caches complete rosters for two minutes.
+
+| Tool | Filters | Example arguments |
+|---|---|---|
+| `get_fc_members` | `memberName` matches part of a character name. `freeCompanyRank` (FC) and `rank` (Grand Company) match exactly. All three ignore case. | `{"name":"Test FC","world":"Tonberry","memberName":"Taru","limit":5}` |
+| `search_ffxiv_collectable` | Required `category` accepts canonical values and existing aliases. Filter by `name` and exact `patch`. | `{"category":"mounts","patch":"4.45","countOnly":false}` |
+| `get_ffxiv_achievement` | Filter by `name`, exact `patch` and exact case-insensitive `category` name. | `{"category":"Battle","countOnly":false,"offset":20}` |
+
+For collectables and achievements, an omitted or blank `name` defaults to count only. Set `countOnly` to `false` to browse without a name or `true` to count a named search. A count-only response includes `total`, an empty `results` array and `hasMore: false`.
 
 ## Tool errors and partial results
 

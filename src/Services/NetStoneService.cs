@@ -27,7 +27,7 @@ namespace NetStoneMCP.Services
         Task<FreeCompanySearchEntry?> GetFCInformation(string name, string world, CancellationToken cancellationToken = default);
         Task<CharacterClassJob?> GetCharacterClassJob(string id, CancellationToken cancellationToken = default);
         Task<CharacterSearchEntry?> GetCharacterId(string name, string? world, CancellationToken cancellationToken = default);
-        Task<IEnumerable<FreeCompanyMembersEntry>?> GetFCMembers(string id, CancellationToken cancellationToken = default);
+        Task<FreeCompanyMembers?> GetFCMembers(string id, int page, CancellationToken cancellationToken = default);
         Task<CrossworldLinkshellSearchEntry?> GetCrossworldLinkshellId(string name, string world, CancellationToken cancellationToken = default);
         Task<LodestoneCrossworldLinkshell?> GetCrossworldLinkshell(string id, CancellationToken cancellationToken = default);
         Task<LinkshellSearchEntry?> GetLinkshellId(string name, string world, CancellationToken cancellationToken = default);
@@ -103,14 +103,8 @@ namespace NetStoneMCP.Services
             return freeCompany;
         }
 
-        public async Task<IEnumerable<FreeCompanyMembersEntry>?> GetFCMembers(string id, CancellationToken cancellationToken = default)
-        {
-            var searchResponse = await QueryAsync(client => client.GetFreeCompanyMembers(id: id), cancellationToken);
-
-            var freeCompanyMembers = searchResponse?.Members;
-
-            return freeCompanyMembers;
-        }
+        public Task<FreeCompanyMembers?> GetFCMembers(string id, int page, CancellationToken cancellationToken = default)
+            => QueryAsync(client => client.GetFreeCompanyMembers(id, page), cancellationToken);
 
         public async Task<CharacterClassJob?> GetCharacterClassJob(string id, CancellationToken cancellationToken = default)
         {

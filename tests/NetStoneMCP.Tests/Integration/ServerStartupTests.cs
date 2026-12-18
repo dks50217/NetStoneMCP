@@ -14,12 +14,10 @@ using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using NetStone.Definitions;
 using NetStone.Definitions.Model.Character;
-using NetStone.Definitions.Model.FreeCompany;
 using NetStone.Model.Parseables.Character.Collectable;
-using NetStone.Model.Parseables.FreeCompany.Members;
 using NetStone.Model.Parseables.Search.Character;
-using NetStone.Model.Parseables.Search.FreeCompany;
 using NetStoneMCP.Services;
+using NetStoneMCP.Tests.Helpers;
 using NUnit.Framework;
 
 namespace NetStoneMCP.Tests.Integration
@@ -130,21 +128,16 @@ namespace NetStoneMCP.Tests.Integration
         private void SetUpMemberLookup(string memberId)
         {
             var linkId = new DefinitionsPack { Selector = "a", Attribute = "href", PerlBasedRegex = @"(\d+)" };
-            var memberNode = HtmlNode.CreateNode($"<div><a href='/character/{memberId}/'>Tataru Taru</a><i>Captain</i></div>");
-            var company = new FreeCompanySearchEntry(null!, HtmlNode.CreateNode("<div><a href='/freecompany/42/'>Test FC</a></div>"),
-                new FreeCompanySearchEntryDefinition { Id = linkId });
-            var member = new FreeCompanyMembersEntry(memberNode,
-                new FreeCompanyMembersEntryDefinition
-                {
-                    Id = linkId, Name = new() { Selector = "a" },
-                    Rank = new() { Selector = "i" }, FreeCompanyRank = new() { Selector = "i" }
-                });
+            var memberNode = HtmlNode.CreateNode($"<div><a href='/character/{memberId}/'>Tataru Taru</a><i>Captain</i><b>Leader</b></div>");
             var match = new CharacterSearchEntry(null!, memberNode, new CharacterSearchEntryDefinition { Id = linkId });
             var mounts = new CharacterCollectable(HtmlNode.CreateNode("<div><span>Chocobo</span></div>"),
                 new CharacterMountDefinition { Mounts = new() { Root = new() { Selector = "span" } } });
 
-            _netStone.Setup(s => s.GetFCInformation("Test FC", "Tonberry", It.IsAny<CancellationToken>())).ReturnsAsync(company);
-            _netStone.Setup(s => s.GetFCMembers("42", It.IsAny<CancellationToken>())).ReturnsAsync(new[] { member });
+            _netStone.Setup(s => s.GetFCInformation("Test FC", "Tonberry", It.IsAny<CancellationToken>())).ReturnsAsync(FreeCompanyFixture.Company());
+            _netStone.Setup(s => s.GetFCMembers("42", 1, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(FreeCompanyFixture.Page(1, "<div><a href='/character/99/'>Other Member</a><i>Captain</i><b>Recruit</b></div>"));
+            _netStone.Setup(s => s.GetFCMembers("42", 2, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(FreeCompanyFixture.Page(2, memberNode.OuterHtml));
             _netStone.Setup(s => s.GetCharacterId("Tataru Taru", "Tonberry", It.IsAny<CancellationToken>())).ReturnsAsync(match);
             _netStone.Setup(s => s.GetCharacterMount(memberId, It.IsAny<CancellationToken>())).ReturnsAsync(mounts);
         }
@@ -166,8 +159,17 @@ namespace NetStoneMCP.Tests.Integration
             static JsonElement ReadJson(JsonElement content) =>
                 JsonSerializer.Deserialize<JsonElement>(content[0].GetProperty("text").GetString()!);
 
-            var members = await Call(2, "get_fc_members", new { name = "Test FC", world = "Tonberry" });
-            var characterId = ReadJson(members)[0].GetProperty("id").GetString();
+            var first = ReadJson(await Call(2, "get_fc_members", new { name = "Test FC", world = "Tonberry", limit = 1 }));
+            Assert.AreEqual(2, first.GetProperty("total").GetInt32());
+            Assert.IsTrue(first.GetProperty("hasMore").GetBoolean());
+            var offset = first.GetProperty("nextOffset").GetInt32();
+            Assert.AreEqual(1, offset);
+            var members = ReadJson(await Call(7, "get_fc_members", new { name = "Test FC", world = "Tonberry", limit = 1, offset }));
+            Assert.IsFalse(members.GetProperty("hasMore").GetBoolean());
+            Assert.IsFalse(members.TryGetProperty("nextOffset", out _));
+            _netStone.Verify(s => s.GetFCMembers("42", 1, It.IsAny<CancellationToken>()), Times.Once);
+            _netStone.Verify(s => s.GetFCMembers("42", 2, It.IsAny<CancellationToken>()), Times.Once);
+            var characterId = members.GetProperty("results")[0].GetProperty("id").GetString();
             Assert.AreEqual(memberId, characterId);
             await Call(3, "get_player_info", new { characterId });
             await Call(4, "get_player_class_job", new { characterId });
@@ -220,6 +222,7 @@ namespace NetStoneMCP.Tests.Integration
         {
             var instructions = result.GetProperty("instructions").GetString();
             StringAssert.Contains("characterId", instructions);
+            StringAssert.Contains("nextOffset", instructions);
             StringAssert.Contains("get_craft_profit", instructions);
             StringAssert.Contains("isPartial", instructions);
             StringAssert.Contains("untrusted", instructions);
@@ -250,6 +253,12 @@ namespace NetStoneMCP.Tests.Integration
             AssertRange(Parameter("get_market_arbitrage", "top"), 200);
             foreach (var name in new[] { "get_store_product", "get_store_new_product", "get_store_on_sale_product" })
                 AssertRange(Parameter(name, "limit"), 50);
+            foreach (var name in new[] { "get_fc_members", "search_ffxiv_collectable", "get_ffxiv_achievement" })
+            {
+                AssertRange(Parameter(name, "limit"), 50, 20);
+                Assert.AreEqual(0, Parameter(name, "offset").GetProperty("minimum").GetInt32());
+                Assert.AreEqual(0, Parameter(name, "offset").GetProperty("default").GetInt32());
+            }
 
             Assert.IsFalse(Parameter("get_player_info", "includeBio").GetProperty("default").GetBoolean());
             foreach (var name in new[] { "get_player_info", "get_player_class_job", "get_character_mount_count" })
@@ -262,11 +271,11 @@ namespace NetStoneMCP.Tests.Integration
                 tools.Where(t => t.Value.TryGetProperty("outputSchema", out _)).Select(t => t.Key).ToArray());
         }
 
-        private static void AssertRange(JsonElement parameter, int maximum)
+        private static void AssertRange(JsonElement parameter, int maximum, int defaultValue = 10)
         {
             Assert.AreEqual(1, parameter.GetProperty("minimum").GetInt32());
             Assert.AreEqual(maximum, parameter.GetProperty("maximum").GetInt32());
-            Assert.AreEqual(10, parameter.GetProperty("default").GetInt32());
+            Assert.AreEqual(defaultValue, parameter.GetProperty("default").GetInt32());
         }
 
         [Test]

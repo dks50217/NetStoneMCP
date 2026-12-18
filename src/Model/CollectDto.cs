@@ -141,7 +141,4 @@ namespace NetStoneMCP.Model
         [JsonPropertyName("female_name")]
         public string? FemaleName { get; set; }
     }
-
-    // total：符合條件的總數（問「有幾隻」直接看這個）；results 最多 CollectTool.MaxResults 筆
-    public record CollectSearchPage<T>(int Total, IEnumerable<T> Results);
 }
