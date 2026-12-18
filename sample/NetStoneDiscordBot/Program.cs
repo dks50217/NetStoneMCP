@@ -249,17 +249,20 @@ client.MessageReceived += async rawMessage =>
 // 處理按鈕互動（延長記憶）
 client.ButtonExecuted += OnButtonExecuted;
 
-// 斜線指令（/craft、/price、/housing）：連線好之後註冊；Ready 每次重連都會觸發，整批覆蓋不會重複
+// 斜線指令（/craft、/price、/housing）：連線好之後註冊；Ready 每次重連都會觸發，同名指令會被更新而不是重複新增
+// ponytail: 逐一新增而不整批覆蓋，因為整批覆蓋會刪掉應用程式的 Entry Point 指令（Discord 拒絕，錯誤 50240）；
+// 代價是改名或移除的指令不會自動刪掉，要到 Developer Portal 手動刪
 client.Ready += async () =>
 {
     try
     {
-        await client.BulkOverwriteGlobalApplicationCommandsAsync(NetStoneDiscordBot.SlashCommands.Build());
+        foreach (var command in NetStoneDiscordBot.SlashCommands.Build())
+            await client.CreateGlobalApplicationCommandAsync(command);
         Console.WriteLine("[Info] 已註冊斜線指令");
     }
     catch (Exception ex)
     {
-        Console.WriteLine($"[Warn] 斜線指令註冊失敗（邀請 bot 時要包含 applications.commands 權限）：{ex.Message}");
+        Console.WriteLine($"[Warn] 斜線指令註冊失敗：{ex.Message}");
     }
 };
 client.SlashCommandExecuted += OnSlashCommandAsync;
