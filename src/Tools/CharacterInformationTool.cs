@@ -1,6 +1,8 @@
 using Microsoft.Extensions.Logging;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
+using NetStone.Model.Parseables;
+using NetStone.Model.Parseables.Character.ClassJob;
 using NetStoneMCP.Dict;
 using NetStoneMCP.Model;
 using NetStoneMCP.Services;
@@ -9,6 +11,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
 
 namespace NetStoneMCP.Tools
@@ -44,7 +47,7 @@ namespace NetStoneMCP.Tools
         }
 
         [McpServerTool(Name = "get_player_info", Title = "Character profile",
-            ReadOnly = true, Destructive = false, OpenWorld = true)]
+            UseStructuredContent = true, ReadOnly = true, Destructive = false, OpenWorld = true)]
         [Description("Get a character's level, avatar, Grand Company and Free Company. Reuse characterId for job levels and mount count.")]
         public async Task<CharacterDto?> GetCharacterInformation(
             [Description(NameDescription)] string? name = null,
@@ -60,56 +63,71 @@ namespace NetStoneMCP.Tools
 
             if (characterInfo is null) return null;
 
-            var raceformat = string.Empty;
+            var race = characterInfo.Race;
+            var tribe = characterInfo.Tribe;
+            var raceFormat = string.Empty;
             string? clanFormat = null;
 
-            if (FFXIVRacesDict.Races.TryGetValue(characterInfo.Race, out var raceInfo))
+            if (FFXIVRacesDict.Races.TryGetValue(race, out var raceInfo))
             {
-                raceformat = raceInfo.ChineseName;
-                if (!string.IsNullOrEmpty(characterInfo.Tribe) && raceInfo.Clans.TryGetValue(characterInfo.Tribe, out var clan))
+                raceFormat = raceInfo.ChineseName;
+                if (!string.IsNullOrEmpty(tribe) && raceInfo.Clans.TryGetValue(tribe, out var clan))
                 {
                     clanFormat = clan;
                 }
             }
 
-            return new CharacterDto()
+            var profile = new CharacterProfileDto
             {
-                CharacterId = id,
-                Character = ToJson(characterInfo, includeBio),
-                Race = raceformat,
-                Clan = clanFormat
+                Name = characterInfo.Name,
+                Server = characterInfo.Server,
+                ActiveClassJobLevel = characterInfo.ActiveClassJobLevel,
+                ActiveClassJobIcon = characterInfo.ActiveClassJobIcon,
+                Avatar = characterInfo.Avatar,
+                Portrait = characterInfo.Portrait,
+                Title = characterInfo.Title,
+                Race = race,
+                Tribe = tribe,
+                Gender = characterInfo.Gender.ToString(),
+                Nameday = characterInfo.Nameday,
+                GuardianDeityName = characterInfo.GuardianDeityName,
+                TownName = characterInfo.TownName,
+                GrandCompanyName = characterInfo.GrandCompanyName,
+                GrandCompanyRank = characterInfo.GrandCompanyRank,
+                FreeCompany = ToGroup(characterInfo.FreeCompany),
+                PvPTeam = ToGroup(characterInfo.PvPTeam),
+                // Player-written text is untrusted. Only read it for an explicit bio request.
+                Bio = includeBio ? characterInfo.Bio : null
             };
+            return new CharacterDto(id, profile, raceFormat, clanFormat);
         }
 
-        /// <summary>
-        /// NetStone 每個職業帶 9 個欄位（經驗值、是否解鎖…），整份約 30 個職業；只留「職業 → 等級」，未解鎖（等級 0）的不列
-        /// </summary>
-        public static Dictionary<string, int> ToLevels(System.Text.Json.Nodes.JsonObject classJob)
+        private static SocialGroupDto? ToGroup(SocialGroup? group) =>
+            group?.Id is { Length: > 0 } id ? new SocialGroupDto(id, group.Name) : null;
+
+        // Read only the named job entries. ClassJobDict repeats jobs under multiple IDs.
+        private static readonly (string Name, Func<CharacterClassJob, ClassJobEntry> Read)[] Jobs =
+            typeof(CharacterClassJob).GetProperties()
+                .Where(p => p.PropertyType == typeof(ClassJobEntry))
+                .Select(p => (JsonNamingPolicy.CamelCase.ConvertName(p.Name),
+                    p.GetMethod!.CreateDelegate<Func<CharacterClassJob, ClassJobEntry>>()))
+                .ToArray();
+
+        private static Dictionary<string, int> ToLevels(CharacterClassJob classJob)
         {
             var levels = new Dictionary<string, int>();
-            foreach (var (key, node) in classJob)
+            foreach (var (name, read) in Jobs)
             {
-                if (node is System.Text.Json.Nodes.JsonObject job
-                    && job["level"] is System.Text.Json.Nodes.JsonValue v && v.TryGetValue<int>(out var level) && level > 0)
-                    levels[key] = level;
+                var level = read(classJob).Level;
+                if (level > 0) levels[name] = level;
             }
+            if (classJob.Eureka?.Level is int eureka && eureka > 0) levels["eureka"] = eureka;
+            if (classJob.Bozja?.Level is int bozja && bozja > 0) levels["bozja"] = bozja;
             return levels;
         }
 
-        // Bio 是玩家自由填寫的文字，是間接 prompt injection 的主要管道，預設不回傳
-        public static System.Text.Json.Nodes.JsonObject? ToJson(object character, bool includeBio)
-        {
-            var json = System.Text.Json.JsonSerializer.SerializeToNode(character, character.GetType(), ModelContextProtocol.McpJsonUtilities.DefaultOptions)?.AsObject();
-            if (json != null && !includeBio)
-            {
-                foreach (var key in json.Select(kv => kv.Key).Where(k => k.Equals("bio", StringComparison.OrdinalIgnoreCase)).ToList())
-                    json.Remove(key);
-            }
-            return json;
-        }
-
         [McpServerTool(Name = "get_player_class_job", Title = "Job levels",
-            ReadOnly = true, Destructive = false, OpenWorld = true)]
+            UseStructuredContent = true, ReadOnly = true, Destructive = false, OpenWorld = true)]
         [Description("List unlocked jobs and levels. Eureka is Elemental Level and Bozja is Resistance Rank.")]
         public async Task<Dictionary<string, int>?> GetCharacterClassJob(
             [Description(NameDescription)] string? name = null,
@@ -121,14 +139,11 @@ namespace NetStoneMCP.Tools
             if (id is null) return null;
 
             var classJob = await _netStoneService.GetCharacterClassJob(id, cancellationToken);
-            if (classJob is null) return null;
-
-            var json = System.Text.Json.JsonSerializer.SerializeToNode(classJob, classJob.GetType(), ModelContextProtocol.McpJsonUtilities.DefaultOptions)?.AsObject();
-            return json is null ? null : ToLevels(json);
+            return classJob is null ? null : ToLevels(classJob);
         }
 
         [McpServerTool(Name = "get_character_mount_count", Title = "Mount count",
-            ReadOnly = true, Destructive = false, OpenWorld = true)]
+            UseStructuredContent = true, ReadOnly = true, Destructive = false, OpenWorld = true)]
         [Description("Count a character's collected mounts.")]
         public async Task<CharacterMountDto?> GetCharacterMountCount(
             [Description(NameDescription)] string? name = null,

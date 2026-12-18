@@ -13,8 +13,18 @@ internal static class FreeCompanyFixture
     private static readonly DefinitionsPack LinkId = new() { Selector = "a", Attribute = "href", PerlBasedRegex = @"(\d+)" };
 
     public static FreeCompanySearchEntry Company() => new(null!,
-        HtmlNode.CreateNode("<div><a href='/freecompany/42/'>Test FC</a></div>"),
-        new FreeCompanySearchEntryDefinition { Id = LinkId });
+        HtmlNode.CreateNode("""
+            <div><a href='/freecompany/42/'>Test FC</a><em>Tonberry Elemental</em><i>2</i><b>Open</b>
+            <small>Maelstrom</small><time>1700000000</time><p>Active: Always</p><s>Plot Only</s></div>
+            """),
+        new FreeCompanySearchEntryDefinition
+        {
+            Id = LinkId, Name = new() { Selector = "a" },
+            Server = new() { Selector = "em", PerlBasedRegex = @"(?<World>\w+) (?<DC>\w+)" },
+            ActiveMembers = new() { Selector = "i" }, RecruitmentOpen = new() { Selector = "b" },
+            GrandCompany = new() { Selector = "small" }, Formed = new() { Selector = "time" },
+            Active = new() { Selector = "p" }, EstateBuilt = new() { Selector = "s" }
+        });
 
     public static FreeCompanyMembers Page(int number, string html, int pages = 2)
     {

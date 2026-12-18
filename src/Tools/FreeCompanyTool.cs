@@ -1,6 +1,5 @@
 using Microsoft.Extensions.Caching.Memory;
 using ModelContextProtocol.Server;
-using NetStone.Model.Parseables.Search.FreeCompany;
 using NetStoneMCP.Services;
 using NetStoneMCP.Model;
 using System.Collections.Generic;
@@ -15,19 +14,22 @@ namespace NetStoneMCP.Tools
     public class FreeCompanyTool(INetStoneService netStone, IMemoryCache cache)
     {
         [McpServerTool(Name = "get_fc_information", Title = "Free Company",
-            ReadOnly = true, Destructive = false, OpenWorld = true)]
+            UseStructuredContent = true, ReadOnly = true, Destructive = false, OpenWorld = true)]
         [Description("Find a Free Company (FC) by name and world.")]
-        public async Task<FreeCompanySearchEntry?> GetFCInformation(
+        public async Task<FreeCompanyDto?> GetFCInformation(
             [Description("Free Company name.")] string name,
             [Description("World, e.g. Bahamut.")] string world,
             CancellationToken cancellationToken = default
         )
         {
-            return await netStone.GetFCInformation(name, world, cancellationToken);
+            var fc = await netStone.GetFCInformation(name, world, cancellationToken);
+            if (fc?.Id is not { Length: > 0 } id) return null;
+            return new FreeCompanyDto(id, fc.Name, fc.Server, fc.Datacenter, fc.ActiveMembers,
+                fc.RecruitmentOpen, fc.Formed, fc.EstateBuild.ToString(), fc.GrandCompany, fc.ActiveText);
         }
 
         [McpServerTool(Name = "get_fc_members", Title = "FC members",
-            ReadOnly = true, Destructive = false, OpenWorld = true)]
+            UseStructuredContent = true, ReadOnly = true, Destructive = false, OpenWorld = true)]
         [Description("List FC members and ranks. Pass results[].id as characterId to character tools.")]
         public async Task<SearchPage<FcMemberDto>?> GetFCMembers(
             [Description("Free Company name.")] string name,

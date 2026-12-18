@@ -1,7 +1,6 @@
 using Microsoft.Extensions.Logging;
 using ModelContextProtocol.Server;
-using NetStone.Model.Parseables.CWLS;
-using NetStone.Model.Parseables.Linkshell;
+using NetStoneMCP.Model;
 using NetStoneMCP.Services;
 using System.ComponentModel;
 using System.Threading.Tasks;
@@ -15,9 +14,9 @@ namespace NetStoneMCP.Tools
         private readonly ILogger<LinkshellTool> _logger = logger;
 
         [McpServerTool(Name = "get_crossworld_linkshell_information", Title = "Cross-world linkshell",
-            ReadOnly = true, Destructive = false, OpenWorld = true)]
+            UseStructuredContent = true, ReadOnly = true, Destructive = false, OpenWorld = true)]
         [Description("Find a cross-world linkshell (CWLS) and its members by data center.")]
-        public async Task<LodestoneCrossworldLinkshell?> GetCrossworldLinkshellInformation(
+        public async Task<LinkshellDto?> GetCrossworldLinkshellInformation(
             [Description("Linkshell name.")] string name,
             [Description("Data center, e.g. Mana.")] string dataCenter,
             CancellationToken cancellationToken = default
@@ -25,17 +24,17 @@ namespace NetStoneMCP.Tools
         {
             var linkshell = await _netStoneService.GetCrossworldLinkshellId(name, dataCenter, cancellationToken);
 
-            if (linkshell is null) return null;
-
-            if (string.IsNullOrEmpty(linkshell.Id)) return null;
-
-            return await _netStoneService.GetCrossworldLinkshell(linkshell.Id, cancellationToken);
+            if (linkshell?.Id is not { Length: > 0 } id) return null;
+            var shell = await _netStoneService.GetCrossworldLinkshell(id, cancellationToken);
+            if (shell is null) return null;
+            var members = shell.Members.Select(m => new LinkshellMemberDto(m.Id, m.Name, m.Server, m.Rank, m.LinkshellRank));
+            return new LinkshellDto(id, shell.Name, members.ToList(), shell.HasResults, shell.CurrentPage, shell.NumPages, shell.DataCenter);
         }
 
         [McpServerTool(Name = "get_linkshell_information", Title = "Linkshell",
-            ReadOnly = true, Destructive = false, OpenWorld = true)]
+            UseStructuredContent = true, ReadOnly = true, Destructive = false, OpenWorld = true)]
         [Description("Look up a linkshell (LS) and its members.")]
-        public async Task<LodestoneLinkshell?> GetLinkshellInformation(
+        public async Task<LinkshellDto?> GetLinkshellInformation(
             [Description("Linkshell name.")] string name,
             [Description("World or data center.")] string world,
             CancellationToken cancellationToken = default
@@ -43,11 +42,11 @@ namespace NetStoneMCP.Tools
         {
             var linkshell = await _netStoneService.GetLinkshellId(name, world, cancellationToken);
 
-            if (linkshell is null) return null;
-
-            if (string.IsNullOrEmpty(linkshell.Id)) return null;
-
-            return await _netStoneService.GetLinkshell(linkshell.Id, cancellationToken);
+            if (linkshell?.Id is not { Length: > 0 } id) return null;
+            var shell = await _netStoneService.GetLinkshell(id, cancellationToken);
+            if (shell is null) return null;
+            var members = shell.Members.Select(m => new LinkshellMemberDto(m.Id, m.Name, m.Server, m.Rank, m.LinkshellRank));
+            return new LinkshellDto(id, shell.Name, members.ToList(), shell.HasResults, shell.CurrentPage, shell.NumPages);
         }
     }
 }
