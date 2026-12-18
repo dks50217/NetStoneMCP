@@ -6,6 +6,9 @@ using System.Threading.Tasks;
 
 namespace NetStoneMCP.Model
 {
+    // The store's pagination metadata is input only. Advertise just the fields clients receive.
+    public sealed record StoreProductResult(IReadOnlyList<StoreProduct> Products, bool HasMore);
+
     public class StoreProductDto
     {
         public List<StoreProduct>? products { get; set; }

@@ -17,7 +17,7 @@ namespace NetStoneMCP.Tools
         private readonly ILogger<ItemTool> _logger = logger;
 
         [McpServerTool(Name = "get_item_by_name", Title = "Item search",
-            ReadOnly = true, Destructive = false, OpenWorld = true)]
+            UseStructuredContent = true, ReadOnly = true, Destructive = false, OpenWorld = true)]
         [Description("Find up to 20 FFXIV item IDs and exact English names by partial name.")]
         public async Task<IEnumerable<ItemInformationDto>?> GetItemByName(
             [Description("Partial English name, e.g. Potion.")] string name,
@@ -36,7 +36,7 @@ namespace NetStoneMCP.Tools
         }
 
         [McpServerTool(Name = "get_item_recipes", Title = "Item recipes",
-            ReadOnly = true, Destructive = false, OpenWorld = true)]
+            UseStructuredContent = true, ReadOnly = true, Destructive = false, OpenWorld = true)]
         [Description("List recipes, job levels, yields and ingredients for an item ID.")]
         public async Task<IEnumerable<XivapiRecipeResultDto>?> GetRecipesByItemId(
             [Range(1, int.MaxValue), Description("Item ID from get_item_by_name.")] int id,

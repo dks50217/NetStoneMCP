@@ -73,7 +73,15 @@ All tools advertise read-only access to external data. The server sends shared g
 
 ### Structured output
 
-The character, Free Company, linkshell, collectable, achievement and market tools advertise an `outputSchema` in `tools/list`. Read `result.structuredContent` when present. Clients that only read text can parse the same JSON from `result.content[0].text`. Check `isError` and handle empty results before parsing. Optional fields with no value are omitted.
+All 27 tools advertise an `outputSchema` in `tools/list`. Check `isError` first, then read `structuredContent` from the tool result using the schema for the negotiated protocol version. A lookup with no match can return empty content. Optional fields with no value are omitted.
+
+| Tool return type | `structuredContent` in 2025-06-18 and 2025-11-25 | `structuredContent` in 2026-07-28 | Legacy `content[0].text` |
+|---|---|---|---|
+| Object, e.g. mount count | `{"count":12}` | `{"count":12}` | JSON object |
+| Array, e.g. an empty item search | `{"result":[]}` | `[]` | JSON array |
+| String, e.g. character creation status | `{"result":"status"}` | `"status"` | Plain text |
+
+The array tools are `get_data_center`, `get_world`, `ffxiv_get_topics`, `get_ffxiv_latest_versions`, `get_house_information`, `get_item_by_name`, `get_item_recipes` and `get_store_categories`. Only `get_ffxiv_cht_lock_server` returns plain text. Product queries return an object with `products` and `hasMore`. Paginated search tools keep their `results` field across versions.
 
 **Migration for Lodestone clients**
 
