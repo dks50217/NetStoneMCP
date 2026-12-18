@@ -65,6 +65,8 @@ docker compose up -d --build
 
 All tools advertise read-only access to external data. The server sends shared guidance through `initialize` and `server/discover`. Use `tools/list` for parameter names, allowed values and defaults.
 
+- `get_player_info`, `get_player_class_job` and `get_character_mount_count` accept `{"characterId":"12345678"}` or `{"name":"Tataru Taru","world":"Tonberry"}`. Omit `world` to search across worlds. A supplied ID takes precedence and must be a positive decimal string without leading zeros. An invalid ID returns a tool error.
+- To skip another name search, pass a member's `id` from `get_fc_members` or the top-level `characterId` from `get_player_info` as `characterId` in the next call.
 - Supply an exact English name or a numeric ID **as a string** to market tools. For `get_item_recipes`, supply a positive integer ID.
 - `get_market_arbitrage` accepts 1–100 items and a home world. Its `top` parameter accepts 1–200 rows (default 10) because each item can produce an NQ and an HQ row.
 - Store product tools accept a `limit` of 1–50 (default 10). Out-of-range values now return a tool error instead of being clamped.
