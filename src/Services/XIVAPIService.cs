@@ -30,6 +30,9 @@ namespace NetStoneMCP.Services
         private static readonly SemaphoreSlim Throttle = new(4);
         private const string ItemCacheKeyPrefix = "Xivapi_Item_";
         private const string RecipeCacheKeyPrefix = "Xivapi_Recipe_";
+        // 繁中服物品名稱（物品 ID → 繁中名稱），取自 FFXIV Teamcraft（MIT）；XIVAPI 只有國際服的語言
+        public const string TwItemsUrl = "https://raw.githubusercontent.com/ffxiv-teamcraft/ffxiv-teamcraft/staging/libs/data/src/lib/json/tw/tw-items.json";
+        private const int MaxChineseCandidates = 100;
 
         public XIVAPIService(HttpClient httpClient, ILogger<XIVAPIService> logger, ToolCache? cache = null)
         {
@@ -41,6 +44,7 @@ namespace NetStoneMCP.Services
         public async Task<IEnumerable<XivapiResult>?> GetItemIdByNameAsync(string itemName, CancellationToken cancellationToken = default)
         {
             itemName = itemName.Trim();
+            if (IsChinese(itemName)) return await SearchChineseAsync(itemName, cancellationToken);
             return await _cache.GetAsync(ItemCacheKeyPrefix + itemName.ToLowerInvariant(), _cache.Settings.XivapiSeconds,
                 ct => SearchItemsAsync(itemName, ct), cancellationToken);
         }
@@ -135,6 +139,14 @@ namespace NetStoneMCP.Services
             foreach (var raw in items.Select(i => i.Trim()).Where(i => i.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase))
             {
                 if (int.TryParse(raw, out var id)) result.Resolved[raw] = new ItemInformationDto { ItemId = id, Name = null };
+                else if (IsChinese(raw))
+                {
+                    // 繁中名稱：本地對照表完全同名就採用，否則回傳包含這段文字的候選
+                    var hits = (await SearchChineseAsync(raw, cancellationToken)).ToList();
+                    var same = hits.Where(h => h.Fields.Name == raw).ToList();
+                    if (same.Count == 1) result.Resolved[raw] = ToDto(same[0]);
+                    else result.Unresolved[raw] = (same.Count > 1 ? same : hits).Take(5).Select(ToDto).ToList();
+                }
                 else names.Add(raw);
             }
             if (names.Count == 0) return result;
@@ -169,6 +181,36 @@ namespace NetStoneMCP.Services
                 else result.Unresolved[name] = hits.Take(5).Select(ToDto).ToList();
             }
             return result;
+        }
+
+        private static bool IsChinese(string s) => s.Any(c => c is >= '\u3400' and <= '\u9FFF');
+
+        // 完全同名排最前，其次開頭相同，再依名稱長度（越短越接近）
+        private async Task<List<XivapiResult>> SearchChineseAsync(string name, CancellationToken ct)
+        {
+            var names = await _cache.GetAsync("TwItemNames", _cache.Settings.XivapiSeconds, LoadTwNamesAsync, ct);
+            return names.Where(n => n.Value.Contains(name, StringComparison.Ordinal))
+                .OrderBy(n => n.Value == name ? 0 : n.Value.StartsWith(name, StringComparison.Ordinal) ? 1 : 2)
+                .ThenBy(n => n.Value.Length).ThenBy(n => n.Key)
+                .Take(MaxChineseCandidates)
+                .Select(n => new XivapiResult { RowId = n.Key, Sheet = "Item", Fields = new XivapiItemFields { Name = n.Value } })
+                .ToList();
+        }
+
+        private async Task<Dictionary<int, string>> LoadTwNamesAsync(CancellationToken ct)
+        {
+            try
+            {
+                var raw = await _httpClient.GetFromJsonAsync<Dictionary<string, Dictionary<string, string>>>(TwItemsUrl, ct)
+                    ?? throw new InvalidDataException();
+                return raw.Where(e => int.TryParse(e.Key, out _) && e.Value.TryGetValue("tw", out var n) && !string.IsNullOrWhiteSpace(n))
+                    .ToDictionary(e => int.Parse(e.Key), e => e.Value["tw"].Trim());
+            }
+            catch (Exception ex) when (UpstreamException.ShouldWrap(ex, ct))
+            {
+                _logger.LogError(ex, "Error loading Traditional Chinese item names");
+                throw new UpstreamException("Teamcraft", ex);
+            }
         }
 
         private async Task<Dictionary<string, List<XivapiResult>>> FindExactAsync(List<string> names, CancellationToken ct)

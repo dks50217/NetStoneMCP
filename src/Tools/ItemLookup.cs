@@ -11,14 +11,14 @@ internal static class ItemLookup
         this IXIVAPIService xivapiService, IEnumerable<string> items, CancellationToken cancellationToken)
     {
         if (items.Any(item => string.IsNullOrWhiteSpace(item) || (int.TryParse(item, out var id) && id < 1)))
-            throw new McpException("Each item must be an English name or a positive item ID.");
+            throw new McpException("Each item must be an item name or a positive item ID.");
         var result = await xivapiService.ResolveItemsAsync(items, cancellationToken);
         if (result.Unresolved.Count > 0)
         {
             var problems = result.Unresolved.Select(u => u.Value.Count == 0
                 ? $"'{u.Key}': no item found"
                 : $"'{u.Key}': no unique match, candidates: {string.Join(", ", u.Value.Select(c => $"{c.Name} ({c.ItemId})"))}");
-            throw new McpException($"{string.Join("; ", problems)}. Retry with an exact English item name or item ID.");
+            throw new McpException($"{string.Join("; ", problems)}. Retry with an exact item name or item ID.");
         }
         if (result.Resolved.Count == 0) throw new McpException("No item given.");
         return result.Resolved.Values.ToList();

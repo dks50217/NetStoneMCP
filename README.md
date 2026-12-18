@@ -5,7 +5,7 @@
 
 A .NET 10 [MCP](https://modelcontextprotocol.io/) server for Final Fantasy XIV. Works with Claude (Desktop, custom connectors, Duet), Cursor, ChatGPT and Discord bots over **Stdio**, **Streamable HTTP** or **legacy SSE**.
 
-Data from [NetStone](https://github.com/xivapi/NetStone) (Lodestone), [PaissaDB](https://github.com/zhudotexe/FFXIV_PaissaHouse), [FFXIV Collect](https://ffxivcollect.com/), [XIVAPI v2](https://xivapi.com/), [Lodestone News](https://lodestonenews.com/), [Thaliak](https://thaliak.xiv.dev/) and the Square Enix Store.
+Data from [NetStone](https://github.com/xivapi/NetStone) (Lodestone), [PaissaDB](https://github.com/zhudotexe/FFXIV_PaissaHouse), [FFXIV Collect](https://ffxivcollect.com/), [XIVAPI v2](https://xivapi.com/), [Lodestone News](https://lodestonenews.com/), [Thaliak](https://thaliak.xiv.dev/), [FFXIV Teamcraft](https://github.com/ffxiv-teamcraft/ffxiv-teamcraft) (Traditional Chinese item names, MIT) and the Square Enix Store.
 
 ## Use the hosted server
 
@@ -56,7 +56,7 @@ docker compose up -d --build
 |---|---|
 | Character & social (Lodestone) | `get_player_info`, `get_player_class_job`, `get_character_mount_count`, `get_fc_information`, `get_fc_members`, `get_linkshell_information`, `get_crossworld_linkshell_information` |
 | Collectibles (FFXIV Collect) | `search_ffxiv_collectable` (mounts, minions, emotes, hairstyles, orchestrions, BLU spells, bardings, fashions), `get_ffxiv_achievement` |
-| Items & crafting (XIVAPI) | `get_item_by_name`, `get_item_recipes` |
+| Items & crafting (XIVAPI) | `get_item_by_name`, `get_item_recipes`. Item tools also accept Traditional Chinese names, e.g. 高級治療劑 |
 | Market (Universalis) | `get_market_price`, `get_craft_profit` (recipe tree + market prices → craft cost and profit), `get_market_arbitrage` (buy on another world in the data center, resell on your home world) |
 | Housing & servers | `get_house_information`, `get_data_center`, `get_world`, `get_ffxiv_cht_lock_server` |
 | News, versions & store | `ffxiv_get_current_maintenance`, `ffxiv_get_topics`, `ffxiv_get_post`, `get_ffxiv_latest_versions`, `get_ffxiv_latest_chn_text_patch`, `get_store_categories`, `get_store_new_product`, `get_store_on_sale_product`, `get_store_product` |

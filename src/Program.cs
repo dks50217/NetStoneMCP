@@ -40,7 +40,7 @@ var mcpBuilder = builder.Services.AddMcpServer(options =>
         For housing, pass the world directly to get_house_information. Use get_world only to resolve uncertain names.
         For collectable and achievement counts use countOnly=true. For browsing use countOnly=false. Fetch more only when needed, keeping filters and passing nextOffset as offset.
         If the market location is missing, ask for a world, data center or region. Arbitrage requires a home world.
-        Send an exact English name or ID directly to get_item_recipes for ingredients, get_market_price for prices or get_craft_profit for profitability. Use get_item_by_name for partial names. Ask which candidate the user meant if ambiguous.
+        Send an exact English or Traditional Chinese item name or ID directly to get_item_recipes for ingredients, get_market_price for prices or get_craft_profit for profitability. Use get_item_by_name for partial names. Ask which candidate the user meant if ambiguous.
         When isPartial is true, report warnings and missing data. An omitted cost or profit is unknown.
         """;
 })

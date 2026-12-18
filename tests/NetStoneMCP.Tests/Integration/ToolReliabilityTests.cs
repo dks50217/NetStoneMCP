@@ -153,7 +153,7 @@ public class ToolReliabilityTests
     [TestCase("get_item_recipes", """{"id":0}""", "positive item ID")]
     [TestCase("get_item_recipes", """{"name":" "}""", "positive item ID")]
     [TestCase("get_item_recipes", """{"id":-1,"name":"Potion"}""", "positive item ID")]
-    [TestCase("get_item_by_name", """{"name":" "}""", "partial English")]
+    [TestCase("get_item_by_name", """{"name":" "}""", "partial item name")]
     [TestCase("get_house_information", """{"world":" "}""", "world")]
     [TestCase("get_store_new_product", """{"limit":0}""", "limit")]
     [TestCase("get_store_on_sale_product", """{"limit":51}""", "limit")]

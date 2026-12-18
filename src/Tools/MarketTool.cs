@@ -15,7 +15,7 @@ namespace NetStoneMCP.Tools
     [McpServerToolType]
     public class MarketTool(IUniversalisService universalisService, ICraftProfitService craftProfitService, IXIVAPIService xivapiService)
     {
-        private const string ItemParam = "Exact English name or item ID as a string.";
+        private const string ItemParam = "Exact English or Traditional Chinese name, or item ID as a string.";
         private const string ScopeParam = "World, data center or region, e.g. Tonberry, Mana or Japan.";
         // One NQ and one HQ result per candidate.
         private const int MaxRows = UniversalisService.MaxItemsPerRequest * 2;
@@ -52,7 +52,7 @@ namespace NetStoneMCP.Tools
         [Description("Rank cross-world NQ/HQ purchases for resale at home after 5% tax. Daily profit is capped by listings and home sales volume. Check missingItemIds for skipped items.")]
         public async Task<MarketArbitrageResult> GetMarketArbitrage(
             [Description("Home world, e.g. Tonberry.")] string homeWorld,
-            [MinLength(1), MaxLength(UniversalisService.MaxItemsPerRequest), Description("Batch of exact English names or item IDs as strings.")] string[] items,
+            [MinLength(1), MaxLength(UniversalisService.MaxItemsPerRequest), Description("Batch of exact English or Traditional Chinese names, or item IDs as strings.")] string[] items,
             [Range(1, MaxRows), Description("Maximum profitable rows.")] int top = 10,
             CancellationToken cancellationToken = default)
         {

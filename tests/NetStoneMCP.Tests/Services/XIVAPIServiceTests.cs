@@ -298,5 +298,38 @@ namespace NetStoneMCP.Tests.Services
             Assert.Greater(handler.MaxInFlight, 1);
             Assert.IsTrue(results.All(r => r != null && !r.Any())); // 沒有配方 = 空集合，不是 null
         }
-    }
+    
+        private static XIVAPIService ChineseService(out FakeHttpMessageHandler handler)
+        {
+            const string tw = """{"4551":{"tw":"治療藥"},"4552":{"tw":"高級治療劑"},"4553":{"tw":"超級治療藥"},"9":{"tw":"治療藥"},"10":{"tw":""}}""";
+            handler = new FakeHttpMessageHandler(req => req.RequestUri!.ToString() == XIVAPIService.TwItemsUrl
+                ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(tw, Encoding.UTF8, "application/json") }
+                : throw new AssertionException($"Unexpected request {req.RequestUri}"));
+            return new XIVAPIService(new HttpClient(handler), new NullLogger<XIVAPIService>());
+        }
+
+        [Test]
+        public async Task ResolveItemsAsync_ChineseName_ResolvesLocallyWithoutXivapi()
+        {
+            var service = ChineseService(out _);
+
+            var result = await service.ResolveItemsAsync(new[] { "高級治療劑", "治療藥", "不存在" });
+
+            Assert.AreEqual(4552, result.Resolved["高級治療劑"].ItemId);
+            // 同名的兩個物品：不能亂選，要給候選
+            CollectionAssert.AreEquivalent(new[] { 9, 4551 }, result.Unresolved["治療藥"].Select(c => c.ItemId));
+            Assert.IsEmpty(result.Unresolved["不存在"]);
+        }
+
+        [Test]
+        public async Task GetItemIdByNameAsync_ChinesePartial_RanksExactThenPrefix()
+        {
+            var service = ChineseService(out _);
+
+            var result = (await service.GetItemIdByNameAsync("治療"))!.Select(r => r.Fields.Name).ToList();
+
+            CollectionAssert.AreEqual(new[] { "治療藥", "治療藥", "超級治療藥", "高級治療劑" }.Take(2), result.Take(2));
+            CollectionAssert.AreEquivalent(new[] { "治療藥", "治療藥", "高級治療劑", "超級治療藥" }, result);
+        }
+}
 }
