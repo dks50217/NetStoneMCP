@@ -17,30 +17,25 @@ string botKey = "";
 string model = Environment.GetEnvironmentVariable("OPENAI_MODEL") ?? "gpt-6.2-sol";
 
 IChatClient chatClient;
-// 每個頻道各自一份對話記憶（避免跨頻道串話），存取前先鎖住該份的 Lock
-var conversations = new System.Collections.Concurrent.ConcurrentDictionary<ulong, (List<Microsoft.Extensions.AI.ChatMessage> Messages, object Lock)>();
+// 每個頻道各自一份對話記憶、角色扮演設定和記憶到期時間（避免跨頻道串話），存取前先鎖住該份的 Lock
+var conversations = new System.Collections.Concurrent.ConcurrentDictionary<ulong, Conversation>();
+var memoryPeriod = TimeSpan.FromMinutes(30);
 
 // 待點擊的選項按鈕：ButtonId -> (ChannelId, UserId, OptionText, CreatedAt)
 var pendingOptionButtons = new System.Collections.Concurrent.ConcurrentDictionary<string, (ulong ChannelId, ulong UserId, string OptionText, DateTime CreatedAt)>();
 
-DateTime nextResetUtc = default;
-
 // MCP
 IList<McpClientTool> tools;
-IClientTransport clientTransport;
-
-// 記憶重置週期 & 控制用的 CTS
-TimeSpan period = TimeSpan.FromMinutes(30);
-CancellationTokenSource? resetCts = null;
-
-// 角色扮演服務（透過 ENABLE_ROLEPLAY 環境變數控制，預設為關閉的標準助理）
-NetStoneDiscordBot.Services.IRoleplayService roleplayService = new NetStoneDiscordBot.Services.RoleplayService();
+var mcpLock = new SemaphoreSlim(1, 1);
 
 // 傳輸型態
 var transportType = Environment.GetEnvironmentVariable("TRANSPORT_TYPE") ?? "Stdio";
 
-if (transportType == "Stdio")
+// 每次重連都建立新的 transport
+IClientTransport CreateTransport()
 {
+  if (transportType == "Stdio")
+  {
     var projectPath = Environment.GetEnvironmentVariable("NETSTONE_PROJECT_PATH");
     if (string.IsNullOrWhiteSpace(projectPath))
     {
@@ -54,28 +49,50 @@ if (transportType == "Stdio")
         projectPath = candidates.FirstOrDefault(File.Exists) ?? candidates[0];
     }
 
-    clientTransport = new StdioClientTransport(new StdioClientTransportOptions
+    return new StdioClientTransport(new StdioClientTransportOptions
     {
         Name = "NetStoneMCP",
         Command = "dotnet",
         Arguments = ["run", "--project", projectPath, "--no-build", "--", "--TransportType=Stdio"],
     });
-}
-else
-{
+  }
+  else
+  {
     var sseEndpoint = Environment.GetEnvironmentVariable("NETSTONE_SSE_URL") ?? "http://localhost:5000/sse";
     var sseUrl = new Uri(sseEndpoint);
 
     // AutoDetect（預設）：先試 Streamable HTTP，伺服器不支援時退回舊式 SSE，所以舊的 /sse 網址照樣能用
-    clientTransport = new HttpClientTransport(new HttpClientTransportOptions
+    return new HttpClientTransport(new HttpClientTransportOptions
     {
         Name = "NetStoneMCP",
         Endpoint = sseUrl
     });
+  }
 }
 
-var mcpClient = await McpClient.CreateAsync(clientTransport);
+var mcpClient = await McpClient.CreateAsync(CreateTransport());
 tools = await mcpClient.ListToolsAsync();
+
+// 伺服器重啟或更新後，舊連線會失效、工具清單也是舊的：每輪先 ping，失敗就重連並重新抓工具清單
+async Task<IList<McpClientTool>> GetToolsAsync()
+{
+    try { await mcpClient.PingAsync(); return tools; }
+    catch (Exception ex)
+    {
+        await mcpLock.WaitAsync();
+        try
+        {
+            try { await mcpClient.PingAsync(); return tools; } catch { }  // 可能已被同時進來的另一則訊息重連好了
+            Console.WriteLine($"[Warn] MCP 連線失效，重新連線：{ex.Message}");
+            try { await mcpClient.DisposeAsync(); } catch { }
+            mcpClient = await McpClient.CreateAsync(CreateTransport());
+            tools = await mcpClient.ListToolsAsync();
+            Console.WriteLine($"[Info] MCP 已重新連線，{tools.Count} 支工具");
+            return tools;
+        }
+        finally { mcpLock.Release(); }
+    }
+}
 
 apiKey = Environment.GetEnvironmentVariable("OPENAI_API_KEY") ?? string.Empty;
 botKey = Environment.GetEnvironmentVariable("DISCORD_BOT_KEY") ?? string.Empty;
@@ -126,6 +143,8 @@ client.MessageReceived += async rawMessage =>
     // !skill / !roleplay 指令：查看狀態、切換風格或關閉角色扮演
     if (content.StartsWith("!skill") || content.StartsWith("!roleplay"))
     {
+        var convo = GetConversation(message.Channel.Id);
+        var roleplayService = convo.Roleplay;
         var cmd = content.StartsWith("!skill") ? "!skill" : "!roleplay";
         var arg = content[cmd.Length..].Trim();
 
@@ -147,8 +166,7 @@ client.MessageReceived += async rawMessage =>
         if (string.Equals(arg, "off", StringComparison.OrdinalIgnoreCase))
         {
             roleplayService.Disable();
-            var switched = GetConversation(message.Channel.Id);
-            lock (switched.Lock) InitSystemMessages(switched.Messages);
+            lock (convo.Lock) ResetMemory(convo);
             await message.Channel.SendMessageAsync("已關閉角色扮演模式，恢復為標準 FFXIV 助理！（本頻道對話記憶已重置）");
             return;
         }
@@ -156,16 +174,14 @@ client.MessageReceived += async rawMessage =>
         if (string.Equals(arg, "on", StringComparison.OrdinalIgnoreCase))
         {
             roleplayService.Enable();
-            var switched = GetConversation(message.Channel.Id);
-            lock (switched.Lock) InitSystemMessages(switched.Messages);
+            lock (convo.Lock) ResetMemory(convo);
             await message.Channel.SendMessageAsync($"已開啟角色扮演模式（目前風格：**{roleplayService.CurrentCharacter}**）！（本頻道對話記憶已重置）");
             return;
         }
 
         if (roleplayService.SwitchCharacter(arg, out var msg))
         {
-            var switched = GetConversation(message.Channel.Id);
-            lock (switched.Lock) InitSystemMessages(switched.Messages);
+            lock (convo.Lock) ResetMemory(convo);
             await message.Channel.SendMessageAsync($"{msg}（本頻道對話記憶已重置）");
             return;
         }
@@ -267,17 +283,23 @@ client.ReactionAdded += async (cacheable, _, reaction) =>
     await msg.Channel.TriggerTypingAsync();
 
     var reply = new StringBuilder();
-    await foreach (var update in chatClient.GetStreamingResponseAsync(snapshot, new() { Tools = [.. tools] }))
-        reply.Append(update.Text);
+    try
+    {
+        await foreach (var update in chatClient.GetStreamingResponseAsync(snapshot, new() { Tools = [.. await GetToolsAsync()] }))
+            reply.Append(update.Text);
+    }
+    catch (Exception ex)
+    {
+        Console.WriteLine($"[Error] 表情反應回應失敗：{ex}");
+        return;  // 只是表情反應，失敗就不回，避免洗頻
+    }
 
     lock (convo.Lock)
         convo.Messages.Add(new(ChatRole.Assistant, reply.ToString()));
     await SendLongMessageAsync(msg.Channel, $"{MentionUtils.MentionUser(reaction.UserId)} {reply}");
 };
 
-// 各頻道記憶在第一次使用時才建立；這裡只啟動重置計時
-nextResetUtc = DateTime.UtcNow.Add(period);
-StartResetLoop();
+// 各頻道記憶在第一次使用時才建立，到期後下次使用時才清空（不需要背景計時器）
 
 await client.LoginAsync(TokenType.Bot, botKey);
 await client.StartAsync();
@@ -285,47 +307,20 @@ await client.StartAsync();
 Console.WriteLine("Bot 已啟動，按 Ctrl+C 結束");
 await Task.Delay(-1);
 
-void StartResetLoop()
+// 取得（或初次建立）某頻道的對話記憶
+// 每個頻道各自一個角色扮演設定；記憶到期（或第一次使用）時清空並重建 system 指令
+Conversation GetConversation(ulong channelId)
 {
-    // 取消舊的計時器
-    resetCts?.Cancel();
-    resetCts = new CancellationTokenSource();
-
-    _ = Task.Run(async () =>
-    {
-        try
-        {
-            var delay = nextResetUtc - DateTime.UtcNow;
-            if (delay < TimeSpan.Zero)
-                delay = TimeSpan.Zero;
-
-            await Task.Delay(delay, resetCts.Token);
-
-            // 時間到 → 清空所有頻道記憶並重新加入 system 指令
-            foreach (var kv in conversations)
-                lock (kv.Value.Lock) InitSystemMessages(kv.Value.Messages);
-            nextResetUtc = DateTime.UtcNow.Add(period);
-            Console.WriteLine("[Info] 已清空所有頻道 messages 並重新加入 system 指令；下次清空時間(UTC)： " + nextResetUtc.ToString("O"));
-
-            // 再排下一輪
-            StartResetLoop();
-        }
-        catch (TaskCanceledException)
-        {
-            // 被延長記憶時會取消，不是錯誤
-        }
-    });
+    var convo = conversations.GetOrAdd(channelId, _ => new Conversation(new NetStoneDiscordBot.Services.RoleplayService()));
+    lock (convo.Lock)
+        if (DateTime.UtcNow >= convo.ResetAtUtc) ResetMemory(convo);
+    return convo;
 }
 
-// 取得（或初次建立）某頻道的對話記憶
-(List<Microsoft.Extensions.AI.ChatMessage> Messages, object Lock) GetConversation(ulong channelId)
+void ResetMemory(Conversation convo)
 {
-    return conversations.GetOrAdd(channelId, _ =>
-    {
-        var msgs = new List<Microsoft.Extensions.AI.ChatMessage>();
-        InitSystemMessages(msgs);
-        return (msgs, new object());
-    });
+    InitSystemMessages(convo);
+    convo.ResetAtUtc = DateTime.UtcNow.Add(memoryPeriod);
 }
 
 // 統一處理 AI 對話輪次與選項按鈕生成
@@ -337,9 +332,10 @@ async Task ProcessAiTurnAsync(
 {
     var convo = GetConversation(channel.Id);
     List<Microsoft.Extensions.AI.ChatMessage> snapshot;
+    var userMessage = new Microsoft.Extensions.AI.ChatMessage(ChatRole.User, contents);
     lock (convo.Lock)
     {
-        convo.Messages.Add(new(ChatRole.User, contents));
+        convo.Messages.Add(userMessage);
         snapshot = convo.Messages.ToList();
     }
 
@@ -365,7 +361,10 @@ async Task ProcessAiTurnAsync(
         name: "ask_user_options",
         description: "當使用者的問題模糊不清、缺乏關鍵細節、有多個可能意思（例如：只說「查巴哈」，無法確定是要查巴哈伺服器、巴哈大迷宮副本還是蠻神設定），或者有多個候選項時調用此工具。請提供 2 到 5 個明確的選項讓使用者點選確認。");
 
-    var currentTools = new List<AITool>(tools) { clarifyTool };
+    IList<McpClientTool> mcpTools;
+    try { mcpTools = await GetToolsAsync(); }
+    catch (Exception ex) { await FailTurnAsync(ex); return; }
+    var currentTools = new List<AITool>(mcpTools) { clarifyTool };
     if (triggerMessage != null)
     {
         var reactTool = AIFunctionFactory.Create(
@@ -375,14 +374,26 @@ async Task ProcessAiTurnAsync(
                 catch { return $"這個表情按不了：{emoji}"; }
             },
             name: "react_to_message",
-            description: roleplayService.GetReactionToolDescription());
+            description: convo.Roleplay.GetReactionToolDescription());
         currentTools.Add(reactTool);
     }
 
     var responseMessage = new StringBuilder();
-    await foreach (var update in chatClient.GetStreamingResponseAsync(snapshot, new() { Tools = currentTools }))
+    try
     {
-        responseMessage.Append(update.Text);
+        await foreach (var update in chatClient.GetStreamingResponseAsync(snapshot, new() { Tools = currentTools }))
+        {
+            responseMessage.Append(update.Text);
+        }
+    }
+    catch (Exception ex) { await FailTurnAsync(ex); return; }
+
+    // 失敗時告訴使用者，並把這次的提問從記憶拿掉，避免下一輪帶著沒有回答的問題
+    async Task FailTurnAsync(Exception ex)
+    {
+        Console.WriteLine($"[Error] AI 回應失敗：{ex}");
+        lock (convo.Lock) convo.Messages.Remove(userMessage);
+        await channel.SendMessageAsync("⚠️ 查詢失敗，請稍後再試。");
     }
 
     string fullResponse = responseMessage.ToString();
@@ -405,10 +416,10 @@ async Task ProcessAiTurnAsync(
     lock (convo.Lock)
         convo.Messages.Add(new(ChatRole.Assistant, fullResponse));
 
-    var forgetRemind = roleplayService.BuildForgetRemind(nextResetUtc);
+    var forgetRemind = convo.Roleplay.BuildForgetRemind(convo.ResetAtUtc);
 
     // 算距離清空還剩多久（UTC）
-    var remaining = nextResetUtc == default ? TimeSpan.Zero : (nextResetUtc - DateTime.UtcNow);
+    var remaining = convo.ResetAtUtc - DateTime.UtcNow;
     if (remaining < TimeSpan.Zero) remaining = TimeSpan.Zero;
 
     var compBuilder = new ComponentBuilder();
@@ -468,8 +479,9 @@ async Task SendLongMessageAsync(IMessageChannel channel, string text, MessageCom
     }
 }
 
-void InitSystemMessages(List<Microsoft.Extensions.AI.ChatMessage> messages)
+void InitSystemMessages(Conversation convo)
 {
+    var messages = convo.Messages;
     messages.Clear();
     messages.Add(new(ChatRole.System, "請使用繁體中文回答所有問題。"));
     messages.Add(new(ChatRole.System, "'公司' 一律解釋為 '公會'。"));
@@ -478,7 +490,7 @@ void InitSystemMessages(List<Microsoft.Extensions.AI.ChatMessage> messages)
     messages.Add(new(ChatRole.System, "「中文化」視為「漢化」的同義詞。當使用者詢問「漢化」、「最新的漢化」、「FFXIV漢化」、「中文化」或補丁下載時，請務必調用 get_ffxiv_latest_chn_text_patch 工具獲取最新版本與下載連結。"));
     messages.Add(new(ChatRole.System,
         "【重要互動規則】當使用者的問題模稜兩可、有多種可能的查詢方向（例如只說「查巴哈」，無法確定是要查巴哈伺服器、巴哈大迷宮副本還是蠻神設定），或者有多個同名候選項時，切勿直接自行猜測回答！請務必調用 ask_user_options 工具（或輸出 [OPTION:選項名稱]），提供 2 到 5 個明確具體的選項按鈕供使用者點選確認。"));
-    var personaPrompt = roleplayService.GetSystemPrompt();
+    var personaPrompt = convo.Roleplay.GetSystemPrompt();
     if (!string.IsNullOrWhiteSpace(personaPrompt))
     {
         messages.Add(new(ChatRole.System, personaPrompt));
@@ -536,14 +548,13 @@ async Task OnButtonExecuted(SocketMessageComponent component)
     // ② 延長記憶用
     if (component.Data.CustomId == "extend_memory_10")
     {
+        var convo = GetConversation(component.Channel.Id);
         var extend = TimeSpan.FromMinutes(10);
         var maxDuration = TimeSpan.FromHours(1);
         var now = DateTime.UtcNow;
 
         // 目前剩餘記憶截止時間，如果還沒設定或已經過期，就從現在開始算
-        var currentDeadline = nextResetUtc == default || nextResetUtc < now
-            ? now
-            : nextResetUtc;
+        var currentDeadline = convo.ResetAtUtc < now ? now : convo.ResetAtUtc;
 
         // 延長之後的新截止時間
         var newDeadline = currentDeadline.Add(extend);
@@ -558,15 +569,21 @@ async Task OnButtonExecuted(SocketMessageComponent component)
             return;
         }
 
-        // OK，可以延長
-        nextResetUtc = newDeadline;
-
-        // 用新的時間重新啟動清空計時器
-        StartResetLoop();
+        // OK，可以延長（只延長這個頻道）
+        convo.ResetAtUtc = newDeadline;
 
         await component.RespondAsync(
-            roleplayService.BuildMemoryExtendedMessage(extend),
+            convo.Roleplay.BuildMemoryExtendedMessage(extend),
             ephemeral: true
         );
     }
+}
+
+// 一個頻道的對話狀態：記憶、角色扮演設定、記憶到期時間
+sealed class Conversation(NetStoneDiscordBot.Services.IRoleplayService roleplay)
+{
+    public List<Microsoft.Extensions.AI.ChatMessage> Messages { get; } = new();
+    public object Lock { get; } = new();
+    public NetStoneDiscordBot.Services.IRoleplayService Roleplay { get; } = roleplay;
+    public DateTime ResetAtUtc;  // default = 尚未初始化，第一次 GetConversation 時建立
 }
