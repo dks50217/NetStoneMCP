@@ -344,9 +344,9 @@ async Task OnSlashCommandAsync(SocketSlashCommand cmd)
         var (tool, args) = NetStoneDiscordBot.SlashCommands.ToToolCall(cmd.Data.Name, options);
         var result = await CallToolAsync(tool, args);
         var text = string.Concat(result.Content.OfType<TextContentBlock>().Select(t => t.Text));
-        reply = result.IsError == true || result.StructuredContent is not { } data
-            ? NetStoneDiscordBot.SlashCommands.ErrorText(text)
-            : NetStoneDiscordBot.SlashCommands.Format(cmd.Data.Name, options, data);
+        reply = result.IsError == true ? NetStoneDiscordBot.SlashCommands.ErrorText(text)
+            : result.StructuredContent is { } data ? NetStoneDiscordBot.SlashCommands.Format(cmd.Data.Name, options, data)
+            : NetStoneDiscordBot.SlashCommands.NotFound(cmd.Data.Name);
     }
     catch (Exception ex)
     {
@@ -371,6 +371,14 @@ async Task OnAutocompleteAsync(SocketAutocompleteInteraction a)
                 names = NetStoneDiscordBot.SlashCommands.Items(items).EnumerateArray()
                     .Select(i => i.GetProperty("name").GetString() ?? "").Where(n => n != "").Distinct();
         }
+        else if (a.Data.Current.Name == "name" && a.Data.CommandName == "collectable" && input.Length >= 2
+            && a.Data.Options.FirstOrDefault(o => o.Name == "category")?.Value?.ToString() is { Length: > 0 } category)
+        {
+            var r = await CallToolAsync("search_ffxiv_collectable",
+                new() { ["category"] = category, ["name"] = input, ["limit"] = 25, ["countOnly"] = false }, cts.Token);
+            if (r.IsError != true && r.StructuredContent is { } found && found.TryGetProperty("results", out var results))
+                names = results.EnumerateArray().Select(i => i.GetProperty("name").GetString() ?? "").Where(n => n != "").Distinct();
+        }
         else if (a.Data.Current.Name == "world")
         {
             if (locationNames is null)
@@ -384,7 +392,7 @@ async Task OnAutocompleteAsync(SocketAutocompleteInteraction a)
                         "Japan", "North-America", "Europe", "Oceania"];
                 }
             }
-            var pool = a.Data.CommandName == "housing" ? worldNames : locationNames;  // 房屋只能查 world
+            var pool = NetStoneDiscordBot.SlashCommands.WorldOnly(a.Data.CommandName) ? worldNames : locationNames;
             names = (pool ?? []).Where(n => n.StartsWith(input, StringComparison.OrdinalIgnoreCase))
                 .Concat((pool ?? []).Where(n => !n.StartsWith(input, StringComparison.OrdinalIgnoreCase) && n.Contains(input, StringComparison.OrdinalIgnoreCase)));
         }
