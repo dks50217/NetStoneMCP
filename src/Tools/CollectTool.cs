@@ -18,7 +18,7 @@ namespace NetStoneMCP.Tools
         private const string PatchDescription = "Exact patch number as a string, e.g. 4.45.";
 
         [McpServerTool(Name = "search_ffxiv_collectable", Title = "Collectables",
-            ReadOnly = true, Destructive = false, OpenWorld = true)]
+            UseStructuredContent = true, ReadOnly = true, Destructive = false, OpenWorld = true)]
         [Description("Find acquisition sources, patch and ownership on FFXIV Collect. Spells are Blue Mage spells, fashions are accessories, orchestrions are music rolls.")]
         public async Task<SearchPage<CollectItemDto>?> SearchCollectable(
             [AllowedValues("mounts", "minions", "emotes", "hairstyles", "orchestrions", "spells", "bardings", "fashions")] string category,
@@ -40,7 +40,7 @@ namespace NetStoneMCP.Tools
         }
 
         [McpServerTool(Name = "get_ffxiv_achievement", Title = "Achievements",
-            ReadOnly = true, Destructive = false, OpenWorld = true)]
+            UseStructuredContent = true, ReadOnly = true, Destructive = false, OpenWorld = true)]
         [Description("Find achievement requirements, points and rewards.")]
         public async Task<SearchPage<CollectAchievementDto>?> GetAchievement(
             [Description(NameDescription)] string name = "",

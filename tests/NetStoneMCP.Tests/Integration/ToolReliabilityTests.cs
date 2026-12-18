@@ -42,6 +42,11 @@ public class ToolReliabilityTests
             var uri = request.RequestUri!;
             if (uri.Host == "ffxivcollect.com" && uri.AbsolutePath == "/api/fashions")
                 return new(HttpStatusCode.OK) { Content = new StringContent("""{"results":[{"name":"Parasol"}]}""") };
+            if (uri.Host == "ffxivcollect.com" && uri.AbsolutePath == "/api/achievements")
+                return new(HttpStatusCode.OK) { Content = new StringContent("""
+                    {"results":[{"id":7,"name":"Battle I","points":5,"reward":{"type":"Title","title":{"name":"Hero"}}},
+                                {"id":8,"name":"Battle II","points":10}]}
+                    """) };
             if (uri.Host == "v2.xivapi.com")
             {
                 if (uri.Query.Contains("ItemResult=1200"))
@@ -154,10 +159,25 @@ public class ToolReliabilityTests
     {
         var result = await Call("search_ffxiv_collectable", new { category = "accessory", name = "" });
         var page = JsonSerializer.Deserialize<JsonElement>(result.GetProperty("content")[0].GetProperty("text").GetString()!);
+        Assert.IsTrue(JsonElement.DeepEquals(result.GetProperty("structuredContent"), page));
         Assert.AreEqual(1, page.GetProperty("total").GetInt32());
         Assert.AreEqual(0, page.GetProperty("results").GetArrayLength());
         Assert.IsFalse(page.GetProperty("hasMore").GetBoolean());
         Assert.IsFalse(page.TryGetProperty("nextOffset", out _));
+    }
+
+    [Test]
+    public async Task AchievementPage_MatchesLegacyJsonAndIncludesNestedRewards()
+    {
+        var reply = await Call("get_ffxiv_achievement", new { name = "Battle", limit = 1 });
+        var page = reply.GetProperty("structuredContent");
+        var text = reply.GetProperty("content")[0].GetProperty("text").GetString()!;
+        Assert.IsTrue(JsonElement.DeepEquals(page, JsonSerializer.Deserialize<JsonElement>(text)));
+        Assert.AreEqual(2, page.GetProperty("total").GetInt32());
+        Assert.AreEqual(1, page.GetProperty("nextOffset").GetInt32());
+        var reward = page.GetProperty("results")[0].GetProperty("reward");
+        Assert.AreEqual("Hero", reward.GetProperty("title").GetProperty("name").GetString());
+        Assert.IsFalse(reward.TryGetProperty("item", out _));
     }
 
     [TestCase("101", "Universalis is temporarily unavailable")]

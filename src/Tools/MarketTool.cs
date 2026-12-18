@@ -11,8 +11,7 @@ using System.Threading.Tasks;
 
 namespace NetStoneMCP.Tools
 {
-    // 市場工具直接收英文物品名稱或 ID，省掉先呼叫 get_item_by_name 的那一輪；
-    // 只有這幾支開結構化輸出：其他工具的輸出 schema 太大（全開 tools/list 會從 15 KB 變 44 KB）
+    // 市場工具直接收英文物品名稱或 ID，省掉先呼叫 get_item_by_name 的那一輪。
     [McpServerToolType]
     public class MarketTool(IUniversalisService universalisService, ICraftProfitService craftProfitService, IXIVAPIService xivapiService)
     {

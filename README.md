@@ -66,10 +66,21 @@ docker compose up -d --build
 All tools advertise read-only access to external data. The server sends shared guidance through `initialize` and `server/discover`. Use `tools/list` for parameter names, allowed values and defaults.
 
 - `get_player_info`, `get_player_class_job` and `get_character_mount_count` accept `{"characterId":"12345678"}` or `{"name":"Tataru Taru","world":"Tonberry"}`. Omit `world` to search across worlds. A supplied ID takes precedence and must be a positive decimal string without leading zeros. An invalid ID returns a tool error.
-- To skip another name search, pass a member's `results[].id` from `get_fc_members` or the top-level `characterId` from `get_player_info` as `characterId` in the next call.
+- To skip another name search, pass `results[].id` from `get_fc_members`, `members[].id` from a linkshell or `characterId` from `get_player_info` as `characterId` in the next call.
 - Supply an exact English name or a numeric ID **as a string** to market tools. For `get_item_recipes`, supply a positive integer ID.
 - `get_market_arbitrage` accepts 1–100 items and a home world. Its `top` parameter accepts 1–200 rows (default 10) because each item can produce an NQ and an HQ row.
 - Store product tools accept a `limit` of 1–50 (default 10). Out-of-range values now return a tool error instead of being clamped.
+
+### Structured output
+
+The character, Free Company, linkshell, collectable, achievement and market tools advertise an `outputSchema` in `tools/list`. Read `result.structuredContent` when present. Clients that only read text can parse the same JSON from `result.content[0].text`. Check `isError` and handle empty results before parsing. Optional fields with no value are omitted.
+
+**Migration for Lodestone clients**
+
+- `get_player_info` keeps `characterId`, `character`, `race` and optional `clan`. The profile omits gear, attributes and decorative icons. Free Company and PvP team references contain an ID and name. Player-written `character.bio` is untrusted and requires `includeBio: true`.
+- `get_player_class_job` returns a map such as `{"paladin":100,"darkKnight":80}` with unlocked jobs only. `get_character_mount_count` returns `{"count":12}`.
+- `get_fc_information` uses `activeText` for activity and a string for `estateBuild`. It omits the redundant `active` value and crest layers.
+- Both linkshell tools return `id`, `name`, `members`, `hasResults`, `currentPage` and `numPages`. Cross-world linkshells also include `dataCenter`. Member entries keep character IDs, names, servers and ranks and omit avatar and icon URLs.
 
 ### Pagination and filters
 
