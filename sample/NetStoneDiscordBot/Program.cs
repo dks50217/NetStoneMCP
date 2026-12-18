@@ -26,6 +26,7 @@ var pendingOptionButtons = new System.Collections.Concurrent.ConcurrentDictionar
 
 // MCP
 IList<McpClientTool> tools;
+List<string>? worldNames = null, locationNames = null;  // 斜線指令自動完成用，第一次用到時才抓
 var mcpLock = new SemaphoreSlim(1, 1);
 
 // 傳輸型態
@@ -248,6 +249,22 @@ client.MessageReceived += async rawMessage =>
 // 處理按鈕互動（延長記憶）
 client.ButtonExecuted += OnButtonExecuted;
 
+// 斜線指令（/craft、/price、/housing）：連線好之後註冊；Ready 每次重連都會觸發，整批覆蓋不會重複
+client.Ready += async () =>
+{
+    try
+    {
+        await client.BulkOverwriteGlobalApplicationCommandsAsync(NetStoneDiscordBot.SlashCommands.Build());
+        Console.WriteLine("[Info] 已註冊斜線指令");
+    }
+    catch (Exception ex)
+    {
+        Console.WriteLine($"[Warn] 斜線指令註冊失敗（邀請 bot 時要包含 applications.commands 權限）：{ex.Message}");
+    }
+};
+client.SlashCommandExecuted += OnSlashCommandAsync;
+client.AutocompleteExecuted += OnAutocompleteAsync;
+
 // 有人對猴子的訊息按 emoji → 猴子回應
 // ponytail: 冷卻與去重用一個共用 dict，永不清理；量大再改成有 TTL 的快取
 var reactionCooldown = new Dictionary<ulong, DateTime>();
@@ -306,6 +323,75 @@ await client.StartAsync();
 
 Console.WriteLine("Bot 已啟動，按 Ctrl+C 結束");
 await Task.Delay(-1);
+
+// 呼叫 MCP 工具前先 ping，連線失效就重連
+async Task<CallToolResult> CallToolAsync(string tool, Dictionary<string, object?> args, CancellationToken ct = default)
+{
+    await GetToolsAsync();
+    return await mcpClient.CallToolAsync(tool, args, cancellationToken: ct);
+}
+
+async Task OnSlashCommandAsync(SocketSlashCommand cmd)
+{
+    await cmd.DeferAsync();  // Discord 要求 3 秒內先回應，查詢完再送結果
+    string reply;
+    try
+    {
+        var options = cmd.Data.Options.ToDictionary(o => o.Name, o => o.Value?.ToString()?.Trim() ?? "");
+        var (tool, args) = NetStoneDiscordBot.SlashCommands.ToToolCall(cmd.Data.Name, options);
+        var result = await CallToolAsync(tool, args);
+        var text = string.Concat(result.Content.OfType<TextContentBlock>().Select(t => t.Text));
+        reply = result.IsError == true || result.StructuredContent is not { } data
+            ? NetStoneDiscordBot.SlashCommands.ErrorText(text)
+            : NetStoneDiscordBot.SlashCommands.Format(cmd.Data.Name, options, data);
+    }
+    catch (Exception ex)
+    {
+        Console.WriteLine($"[Error] 斜線指令 /{cmd.Data.Name} 失敗：{ex}");
+        reply = "⚠️ 查詢失敗，請稍後再試。";
+    }
+    await cmd.FollowupAsync(NetStoneDiscordBot.SlashCommands.Truncate(reply));
+}
+
+// 自動完成：伺服器欄位列出 world／資料中心／地區；物品欄位用英文名稱搜尋（Discord 只等 3 秒）
+async Task OnAutocompleteAsync(SocketAutocompleteInteraction a)
+{
+    var input = a.Data.Current.Value?.ToString()?.Trim() ?? "";
+    IEnumerable<string> names = [];
+    try
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2.5));
+        if (a.Data.Current.Name == "item" && input.Length >= 2)
+        {
+            var r = await CallToolAsync("get_item_by_name", new() { ["name"] = input }, cts.Token);
+            if (r.IsError != true && r.StructuredContent is { } items)
+                names = NetStoneDiscordBot.SlashCommands.Items(items).EnumerateArray()
+                    .Select(i => i.GetProperty("name").GetString() ?? "").Where(n => n != "").Distinct();
+        }
+        else if (a.Data.Current.Name == "world")
+        {
+            if (locationNames is null)
+            {
+                var r = await CallToolAsync("get_world", [], cts.Token);
+                if (r.IsError != true && r.StructuredContent is { } worlds)
+                {
+                    var list = NetStoneDiscordBot.SlashCommands.Items(worlds).EnumerateArray().ToList();
+                    worldNames = list.Select(w => w.GetProperty("name").GetString()!).Order().ToList();
+                    locationNames = [.. worldNames, .. list.Select(w => w.GetProperty("datacenter_name").GetString()!).Distinct().Order(),
+                        "Japan", "North-America", "Europe", "Oceania"];
+                }
+            }
+            var pool = a.Data.CommandName == "housing" ? worldNames : locationNames;  // 房屋只能查 world
+            names = (pool ?? []).Where(n => n.StartsWith(input, StringComparison.OrdinalIgnoreCase))
+                .Concat((pool ?? []).Where(n => !n.StartsWith(input, StringComparison.OrdinalIgnoreCase) && n.Contains(input, StringComparison.OrdinalIgnoreCase)));
+        }
+    }
+    catch (Exception ex)
+    {
+        Console.WriteLine($"[Warn] 自動完成失敗：{ex.Message}");
+    }
+    await a.RespondAsync(names.Take(25).Select(n => new AutocompleteResult(n, n)));
+}
 
 // 取得（或初次建立）某頻道的對話記憶
 // 每個頻道各自一個角色扮演設定；記憶到期（或第一次使用）時清空並重建 system 指令
