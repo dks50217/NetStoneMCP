@@ -62,6 +62,26 @@ namespace NetStoneMCP.Tests.Tools
         }
 
         [Test]
+        public async Task ThreeToolsByName_ShareOneLookupAndKeepWorldsSeparate()
+        {
+            using var cache = new ToolCache();
+            var service = new Mock<INetStoneService>();
+            LodestoneFixture.SetUpCharacter(service, "123");
+            var tool = new CharacterInformationTool(service.Object, NullLogger<CharacterInformationTool>.Instance, cache);
+            for (var i = 0; i < 2; i++)
+            {
+                Assert.AreEqual("123", (await tool.GetCharacterInformation("Tataru Taru", "Tonberry"))!.CharacterId);
+                Assert.AreEqual(100, (await tool.GetCharacterClassJob("Tataru Taru", "Tonberry"))!["paladin"]);
+                Assert.AreEqual(1, (await tool.GetCharacterMountCount("Tataru Taru", "Tonberry"))!.Count);
+                Assert.AreEqual(4, service.Invocations.Count);
+            }
+            Assert.IsNull(await tool.GetCharacterInformation("Tataru Taru", "Garuda"));
+            Assert.IsNull(await tool.GetCharacterInformation("Tataru Taru", "Garuda"));
+            Assert.IsNull(await tool.GetCharacterInformation("Tataru Taru"));
+            Assert.AreEqual(7, service.Invocations.Count);
+        }
+
+        [Test]
         public async Task NameOnly_NoMatchStopsAfterSearch()
         {
             var service = new Mock<INetStoneService>();

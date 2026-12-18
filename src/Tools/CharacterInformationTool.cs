@@ -17,8 +17,9 @@ using System.Threading.Tasks;
 namespace NetStoneMCP.Tools
 {
     [McpServerToolType]
-    public class CharacterInformationTool(INetStoneService netStone, ILogger<CharacterInformationTool> logger)
+    public class CharacterInformationTool(INetStoneService netStone, ILogger<CharacterInformationTool> logger, ToolCache? cache = null)
     {
+        private readonly ToolCache _cache = cache ?? ToolCache.Disabled;
         private readonly INetStoneService _netStoneService = netStone;
         private readonly ILogger<CharacterInformationTool> _logger = logger;
 
@@ -42,8 +43,14 @@ namespace NetStoneMCP.Tools
             if (string.IsNullOrWhiteSpace(name))
                 throw new McpException("Provide characterId or a full character name. Include the home world to distinguish namesakes.");
 
-            var id = (await _netStoneService.GetCharacterId(name.Trim(), world?.Trim(), cancellationToken))?.Id;
-            return string.IsNullOrEmpty(id) ? null : id;
+            name = name.Trim();
+            world = string.IsNullOrWhiteSpace(world) ? null : world.Trim();
+            var key = ("CharacterId", name.ToUpperInvariant(), world?.ToUpperInvariant());
+            return await _cache.GetAsync(key, _cache.Settings.CharacterIdSeconds, async ct =>
+            {
+                var id = (await _netStoneService.GetCharacterId(name, world, ct))?.Id;
+                return string.IsNullOrEmpty(id) ? null : id;
+            }, cancellationToken);
         }
 
         [McpServerTool(Name = "get_player_info", Title = "Character profile",
@@ -59,6 +66,13 @@ namespace NetStoneMCP.Tools
             var id = await ResolveCharacterIdAsync(name, world, characterId, cancellationToken);
             if (id is null) return null;
 
+            if (includeBio) return await LoadProfileAsync(id, true, cancellationToken);
+            return await _cache.GetAsync(("Profile", id), _cache.Settings.ProfileSeconds,
+                ct => LoadProfileAsync(id, false, ct), cancellationToken);
+        }
+
+        private async Task<CharacterDto?> LoadProfileAsync(string id, bool includeBio, CancellationToken cancellationToken)
+        {
             var characterInfo = await _netStoneService.GetCharacterInfo(id, cancellationToken);
 
             if (characterInfo is null) return null;
@@ -138,8 +152,11 @@ namespace NetStoneMCP.Tools
             var id = await ResolveCharacterIdAsync(name, world, characterId, cancellationToken);
             if (id is null) return null;
 
-            var classJob = await _netStoneService.GetCharacterClassJob(id, cancellationToken);
-            return classJob is null ? null : ToLevels(classJob);
+            return await _cache.GetAsync(("Jobs", id), _cache.Settings.JobsSeconds, async ct =>
+            {
+                var classJob = await _netStoneService.GetCharacterClassJob(id, ct);
+                return classJob is null ? null : ToLevels(classJob);
+            }, cancellationToken);
         }
 
         [McpServerTool(Name = "get_character_mount_count", Title = "Mount count",
@@ -154,14 +171,11 @@ namespace NetStoneMCP.Tools
             var id = await ResolveCharacterIdAsync(name, world, characterId, cancellationToken);
             if (id is null) return null;
 
-            var mountInfo = await _netStoneService.GetCharacterMount(id, cancellationToken);
-
-            if (mountInfo is null) return null;
-
-            return new CharacterMountDto()
+            return await _cache.GetAsync(("Mounts", id), _cache.Settings.MountsSeconds, async ct =>
             {
-                Count = mountInfo.Collectables.Count()
-            };
+                var mounts = await _netStoneService.GetCharacterMount(id, ct);
+                return mounts is null ? null : new CharacterMountDto { Count = mounts.Collectables.Count() };
+            }, cancellationToken);
         }
     }
 }

@@ -20,12 +20,13 @@ internal sealed class McpActivity
         return next(context, ct);
     };
 
-    public static void ToolCompleted(RequestContext<CallToolRequestParams> context, string outcome, TimeSpan elapsed, int requests)
+    public static void ToolCompleted(RequestContext<CallToolRequestParams> context, string outcome, TimeSpan elapsed,
+        int requests, int cacheHits, int cacheMisses)
     {
         var name = (context.MatchedPrimitive as McpServerTool)?.ProtocolTool.Name ?? "unknown";
         context.Services?.GetService<ILogger<McpActivity>>()?.LogInformation(
-            "MCP {Method} client={Client} tool={Tool} outcome={Outcome} elapsedMs={ElapsedMs} httpRequests={HttpRequests}",
-            "tools/call", Client(context), name, outcome, (long)elapsed.TotalMilliseconds, requests);
+            "MCP {Method} client={Client} tool={Tool} outcome={Outcome} elapsedMs={ElapsedMs} httpRequests={HttpRequests} cacheHits={CacheHits} cacheMisses={CacheMisses}",
+            "tools/call", Client(context), name, outcome, (long)elapsed.TotalMilliseconds, requests, cacheHits, cacheMisses);
     }
 
     // Client names are self-reported. Use bounded labels, never raw names, arguments, URIs or results.

@@ -1,4 +1,3 @@
-using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 using NetStoneMCP.Model;
 using System;
@@ -31,30 +30,29 @@ namespace NetStoneMCP.Services
 
         private readonly HttpClient _httpClient;
         private readonly ILogger<UniversalisService> _logger;
-        private readonly IMemoryCache? _cache;
+        private readonly ToolCache _cache;
 
-        public UniversalisService(HttpClient httpClient, ILogger<UniversalisService> logger, IMemoryCache? cache = null)
+        public UniversalisService(HttpClient httpClient, ILogger<UniversalisService> logger, ToolCache? cache = null)
         {
             _httpClient = httpClient;
             _logger = logger;
-            _cache = cache;
+            _cache = cache ?? ToolCache.Disabled;
         }
 
-        public async Task<UniversalisMarketDto?> GetMarketAsync(string worldDcOrRegion, int itemId, CancellationToken cancellationToken = default)
+        public Task<UniversalisMarketDto?> GetMarketAsync(string worldDcOrRegion, int itemId, CancellationToken cancellationToken = default)
         {
-            cancellationToken.ThrowIfCancellationRequested();
             var scope = worldDcOrRegion.Trim();
-            var cacheKey = $"Universalis_{scope.ToLowerInvariant()}_{itemId}";
-            if (_cache != null && _cache.TryGetValue(cacheKey, out UniversalisMarketDto? cached) && cached != null)
-                return cached;
+            return _cache.GetAsync(("Market", scope.ToUpperInvariant(), itemId), _cache.Settings.MarketSeconds,
+                ct => LoadMarketAsync(scope, itemId, ct), cancellationToken);
+        }
 
+        private async Task<UniversalisMarketDto?> LoadMarketAsync(string scope, int itemId, CancellationToken cancellationToken)
+        {
             try
             {
                 var url = $"{EndPoint}/{Uri.EscapeDataString(scope)}/{itemId}?listings=5&entries=5";
                 var result = await _httpClient.GetFromJsonAsync<UniversalisMarketDto>(url, cancellationToken);
-                // ponytail: 價格變動快，只快取 5 分鐘擋重複查詢
                 if (result == null || result.ItemId != itemId) throw new InvalidDataException();
-                _cache?.Set(cacheKey, result, TimeSpan.FromMinutes(5));
                 return result;
             }
             catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound) { return null; }
@@ -69,39 +67,31 @@ namespace NetStoneMCP.Services
         {
             cancellationToken.ThrowIfCancellationRequested();
             var scope = worldDcOrRegion.Trim();
-            var result = new Dictionary<int, UniversalisMarketDto>();
-            var missing = new List<int>();
-            foreach (var id in itemIds.Distinct())
-            {
-                // 另一組快取 key：批次結果的掛單筆數不同，不能拿去回 get_market_price
-                if (_cache != null && _cache.TryGetValue(BatchKey(scope, id, listings), out UniversalisMarketDto? cached) && cached != null) result[id] = cached;
-                else missing.Add(id);
-            }
+            var normalized = scope.ToUpperInvariant();
+            return await _cache.GetBatchAsync(itemIds.Distinct().ToList(),
+                id => ("Listing", normalized, listings, id),
+                ids => ("MarketBatch", normalized, listings, string.Join(',', ids.Order())),
+                _cache.Settings.MarketSeconds, (ids, ct) => LoadBatchAsync(scope, ids, listings, ct),
+                cancellationToken, batchSize: MaxItemsPerRequest);
+        }
 
-            foreach (var chunk in missing.Chunk(MaxItemsPerRequest))
+        private async Task<Dictionary<int, UniversalisMarketDto>> LoadBatchAsync(string scope, List<int> chunk, int listings, CancellationToken ct)
+        {
+            try
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                try
-                {
-                    var url = $"{EndPoint}/{Uri.EscapeDataString(scope)}/{string.Join(',', chunk)}?listings={listings}&entries=5";
-                    // 只查一個物品時 Universalis 回傳單一物品格式，不是 items 字典
-                    var items = chunk.Length == 1
-                        ? new[] { await _httpClient.GetFromJsonAsync<UniversalisMarketDto>(url, cancellationToken) }
-                        : (await _httpClient.GetFromJsonAsync<UniversalisMultiMarketDto>(url, cancellationToken))?.Items.Values.ToArray() ?? throw new InvalidDataException();
-                    foreach (var m in items)
-                    {
-                        if (m is null || !chunk.Contains(m.ItemId)) throw new InvalidDataException();
-                        result[m.ItemId] = m;
-                        _cache?.Set(BatchKey(scope, m.ItemId, listings), m, TimeSpan.FromMinutes(5));
-                    }
-                }
-                catch (Exception ex) when (UpstreamException.ShouldWrap(ex, cancellationToken))
-                {
-                    _logger.LogError(ex, "Error fetching Universalis batch market for {Scope} ({Count} items)", scope, chunk.Length);
-                    throw new UpstreamException("Universalis", ex);
-                }
+                var url = $"{EndPoint}/{Uri.EscapeDataString(scope)}/{string.Join(',', chunk)}?listings={listings}&entries=5";
+                // Universalis returns a single item directly for a one-item batch.
+                List<UniversalisMarketDto> items = chunk.Count == 1
+                    ? [await _httpClient.GetFromJsonAsync<UniversalisMarketDto>(url, ct) ?? throw new InvalidDataException()]
+                    : (await _httpClient.GetFromJsonAsync<UniversalisMultiMarketDto>(url, ct))?.Items.Values.ToList() ?? throw new InvalidDataException();
+                if (items.Any(m => m is null || !chunk.Contains(m.ItemId))) throw new InvalidDataException();
+                return items.ToDictionary(m => m.ItemId);
             }
-            return result;
+            catch (Exception ex) when (UpstreamException.ShouldWrap(ex, ct))
+            {
+                _logger.LogError(ex, "Error fetching Universalis batch market for {Scope} ({Count} items)", scope, chunk.Count);
+                throw new UpstreamException("Universalis", ex);
+            }
         }
 
         public async Task<MarketArbitrageResult?> GetArbitrageAsync(string homeWorld, IEnumerable<int> itemIds, int top = 10, CancellationToken cancellationToken = default)
@@ -119,11 +109,10 @@ namespace NetStoneMCP.Services
             try
             {
                 // 自己伺服器的成交均價與每日成交量（aggregated），加上資料中心最便宜的掛單與數量（一般市場端點）
-                var url = $"{EndPoint}/aggregated/{Uri.EscapeDataString(home.Value)}/{string.Join(',', ids)}";
-                var aggregatedTask = _httpClient.GetFromJsonAsync<UniversalisAggregatedDto>(url, cancellationToken);
+                var aggregatedTask = GetSalesAsync(home.Value, ids, cancellationToken);
                 var listingsTask = GetMarketsAsync(dataCenter, ids, cancellationToken, ArbitrageListings);
                 await Task.WhenAll(aggregatedTask, listingsTask);
-                var sales = (await aggregatedTask)?.Results ?? throw new InvalidDataException();
+                var sales = await aggregatedTask;
                 var listings = await listingsTask;
                 var covered = sales.Where(item => HomePrice(item.Nq) != null || HomePrice(item.Hq) != null)
                     .Select(item => item.ItemId).Intersect(listings.Keys).ToHashSet();
@@ -138,6 +127,21 @@ namespace NetStoneMCP.Services
                 _logger.LogError(ex, "Error fetching Universalis aggregated prices for {World}", homeWorld);
                 throw new UpstreamException("Universalis", ex);
             }
+        }
+
+        private async Task<List<UniversalisAggregatedItem>> GetSalesAsync(string world, List<int> ids, CancellationToken ct)
+        {
+            var sales = await _cache.GetBatchAsync(ids, id => ("Sales", world, id),
+                missing => ("SalesBatch", world, string.Join(',', missing.Order())),
+                _cache.Settings.MarketSeconds, async (missing, token) =>
+                {
+                    var url = $"{EndPoint}/aggregated/{Uri.EscapeDataString(world)}/{string.Join(',', missing)}";
+                    var data = await _httpClient.GetFromJsonAsync<UniversalisAggregatedDto>(url, token);
+                    if (data?.Results == null || data.Results.Any(r => r == null || !missing.Contains(r.ItemId)))
+                        throw new InvalidDataException();
+                    return data.Results.ToDictionary(row => row.ItemId);
+                }, ct, cacheable: row => HomePrice(row.Nq) != null || HomePrice(row.Hq) != null);
+            return ids.Where(sales.ContainsKey).Select(id => sales[id]).ToList();
         }
 
         private static double? HomePrice(UniversalisAggregatedQuality? quality)
@@ -198,17 +202,15 @@ namespace NetStoneMCP.Services
             return rows.OrderByDescending(r => r.ExpectedDailyProfit).ThenByDescending(r => r.ProfitPerUnit).Take(top).ToList();
         }
 
-        private async Task<List<UniversalisDataCenter>> GetDataCentersAsync(CancellationToken cancellationToken)
+        private Task<List<UniversalisDataCenter>> GetDataCentersAsync(CancellationToken cancellationToken)
+            => _cache.GetAsync("Universalis_DataCenters", _cache.Settings.WorldsSeconds, LoadDataCentersAsync, cancellationToken);
+
+        private async Task<List<UniversalisDataCenter>> LoadDataCentersAsync(CancellationToken cancellationToken)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            const string cacheKey = "Universalis_DataCenters";
-            if (_cache != null && _cache.TryGetValue(cacheKey, out List<UniversalisDataCenter>? cached) && cached != null)
-                return cached;
             try
             {
                 var dcs = await _httpClient.GetFromJsonAsync<List<UniversalisDataCenter>>($"{EndPoint}/data-centers", cancellationToken) ?? throw new InvalidDataException();
                 if (dcs.Count == 0) throw new InvalidDataException();
-                _cache?.Set(cacheKey, dcs, TimeSpan.FromDays(1));
                 return dcs;
             }
             catch (Exception ex) when (UpstreamException.ShouldWrap(ex, cancellationToken))
@@ -218,18 +220,16 @@ namespace NetStoneMCP.Services
             }
         }
 
-        private async Task<IReadOnlyDictionary<int, string>> GetWorldsAsync(CancellationToken cancellationToken)
+        private Task<IReadOnlyDictionary<int, string>> GetWorldsAsync(CancellationToken cancellationToken)
+            => _cache.GetAsync("Universalis_Worlds", _cache.Settings.WorldsSeconds, LoadWorldsAsync, cancellationToken);
+
+        private async Task<IReadOnlyDictionary<int, string>> LoadWorldsAsync(CancellationToken cancellationToken)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            const string cacheKey = "Universalis_Worlds";
-            if (_cache != null && _cache.TryGetValue(cacheKey, out IReadOnlyDictionary<int, string>? cached) && cached != null)
-                return cached;
             try
             {
                 var worlds = await _httpClient.GetFromJsonAsync<List<UniversalisWorld>>($"{EndPoint}/worlds", cancellationToken) ?? throw new InvalidDataException();
                 if (worlds.Count == 0) throw new InvalidDataException();
                 var map = worlds.ToDictionary(w => w.Id, w => w.Name);
-                _cache?.Set(cacheKey, (IReadOnlyDictionary<int, string>)map, TimeSpan.FromDays(1));
                 return map;
             }
             catch (Exception ex) when (UpstreamException.ShouldWrap(ex, cancellationToken))
@@ -238,7 +238,5 @@ namespace NetStoneMCP.Services
                 throw new UpstreamException("Universalis", ex);
             }
         }
-
-        private static string BatchKey(string scope, int id, int listings) => $"UniversalisBatch_{scope.ToLowerInvariant()}_{id}_{listings}";
     }
 }

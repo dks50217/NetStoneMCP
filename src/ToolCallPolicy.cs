@@ -16,7 +16,16 @@ internal static class ToolCallPolicy
     private sealed class Budget
     {
         public int Remaining = RequestLimit;
+        public int CacheHits;
+        public int CacheMisses;
         public long RetryAfterSeconds;
+    }
+
+    internal static void RecordCacheLookup(bool hit)
+    {
+        if (Current.Value is not { } budget) return;
+        if (hit) Interlocked.Increment(ref budget.CacheHits);
+        else Interlocked.Increment(ref budget.CacheMisses);
     }
 
     public static McpRequestFilter<CallToolRequestParams, CallToolResult> WithTimeout(TimeSpan timeout) =>
@@ -52,7 +61,7 @@ internal static class ToolCallPolicy
             {
                 Current.Value = null;
                 McpActivity.ToolCompleted(context, outcome, Stopwatch.GetElapsedTime(started),
-                    RequestLimit - Math.Max(0, budget.Remaining));
+                    RequestLimit - Math.Max(0, budget.Remaining), budget.CacheHits, budget.CacheMisses);
             }
         };
 

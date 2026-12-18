@@ -1,4 +1,3 @@
-using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 using NetStoneMCP.Const;
 using NetStoneMCP.Model;
@@ -25,28 +24,25 @@ namespace NetStoneMCP.Services
         public const int MaxProducts = 50;
         private readonly HttpClient _httpClient;
         private readonly ILogger<StoreService> _logger;
-        private readonly IMemoryCache? _cache;
+        private readonly ToolCache _cache;
 
         private readonly string _endPoint = "https://api.store.finalfantasyxiv.com/ffxivcatalog/api";
         private const string CategoriesCacheKey = "Store_Categories";
         private const int Offset = 0;
         private const string CurrentCulture = "en-US";
 
-        public StoreService(HttpClient httpClient, ILogger<StoreService> logger, IMemoryCache? cache = null)
+        public StoreService(HttpClient httpClient, ILogger<StoreService> logger, ToolCache? cache = null)
         {
             _httpClient = httpClient;
             _logger = logger;
-            _cache = cache;
+            _cache = cache ?? ToolCache.Disabled;
         }
 
-        public async Task<IEnumerable<StoreCategory>?> GetStoreCategories(CancellationToken cancellationToken = default)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (_cache != null && _cache.TryGetValue(CategoriesCacheKey, out IEnumerable<StoreCategory>? cached) && cached != null)
-            {
-                return cached;
-            }
+        public Task<IEnumerable<StoreCategory>?> GetStoreCategories(CancellationToken cancellationToken = default)
+            => _cache.GetAsync(CategoriesCacheKey, _cache.Settings.StoreCategoriesSeconds, LoadStoreCategories, cancellationToken);
 
+        private async Task<IEnumerable<StoreCategory>?> LoadStoreCategories(CancellationToken cancellationToken)
+        {
             var requestUri = $"{_endPoint}/categories?lang={CurrentCulture}";
             _logger.LogInformation("Calling GetStoreCategories with URI: {RequestUri}", requestUri);
 
@@ -61,7 +57,6 @@ namespace NetStoneMCP.Services
                 }
 
                 var categories = result.categories.ToList();
-                _cache?.Set(CategoriesCacheKey, (IEnumerable<StoreCategory>)categories, TimeSpan.FromHours(6));
 
                 _logger.LogInformation("GetStoreCategories returned {Count} categories.", categories.Count);
                 return categories;
@@ -73,57 +68,11 @@ namespace NetStoneMCP.Services
             }
         }
 
-        public async Task<StoreProductDto?> GetStoreNewItem(int limit = 5, CancellationToken cancellationToken = default)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var clampedLimit = Math.Clamp(limit, 1, MaxProducts);
-            var requestUri = $"{_endPoint}/products/?lang={CurrentCulture}&currency=USD&limit={clampedLimit}&offset={Offset}&filters={StoreFilterTypes.NEW}";
-            _logger.LogInformation("Calling GetStoreNewItem with URI: {RequestUri}", requestUri);
+        public Task<StoreProductDto?> GetStoreNewItem(int limit = 5, CancellationToken cancellationToken = default)
+            => GetProductsAsync($"filters={StoreFilterTypes.NEW}", limit, cancellationToken);
 
-            try
-            {
-                var result = await _httpClient.GetFromJsonAsync<StoreProductDto>(requestUri, cancellationToken);
-                if (result?.products == null)
-                {
-                    _logger.LogWarning("GetStoreNewItem returned null result.");
-                    throw new InvalidDataException();
-                }
-
-                _logger.LogInformation("GetStoreNewItem returned {Count} products.", result.products?.Count ?? 0);
-                return result;
-            }
-            catch (Exception ex) when (UpstreamException.ShouldWrap(ex, cancellationToken))
-            {
-                _logger.LogError(ex, "Exception occurred in GetStoreNewItem.");
-                throw new UpstreamException("FFXIV Online Store", ex);
-            }
-        }
-
-        public async Task<StoreProductDto?> GetStoreOnSaleItem(int limit = 5, CancellationToken cancellationToken = default)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var clampedLimit = Math.Clamp(limit, 1, MaxProducts);
-            var requestUri = $"{_endPoint}/products/?lang={CurrentCulture}&currency=USD&limit={clampedLimit}&offset={Offset}&filters={StoreFilterTypes.ON_SALE}";
-            _logger.LogInformation("Calling GetStoreOnSaleItem with URI: {RequestUri}", requestUri);
-
-            try
-            {
-                var result = await _httpClient.GetFromJsonAsync<StoreProductDto>(requestUri, cancellationToken);
-                if (result?.products == null)
-                {
-                    _logger.LogWarning("GetStoreOnSaleItem returned null result.");
-                    throw new InvalidDataException();
-                }
-
-                _logger.LogInformation("GetStoreOnSaleItem returned {Count} products.", result.products?.Count ?? 0);
-                return result;
-            }
-            catch (Exception ex) when (UpstreamException.ShouldWrap(ex, cancellationToken))
-            {
-                _logger.LogError(ex, "Exception occurred in GetStoreOnSaleItem.");
-                throw new UpstreamException("FFXIV Online Store", ex);
-            }
-        }
+        public Task<StoreProductDto?> GetStoreOnSaleItem(int limit = 5, CancellationToken cancellationToken = default)
+            => GetProductsAsync($"filters={StoreFilterTypes.ON_SALE}", limit, cancellationToken);
 
         public async Task<StoreProductDto?> GetStoreProduct(string name, int limit = 5, CancellationToken cancellationToken = default)
         {
@@ -137,10 +86,20 @@ namespace NetStoneMCP.Services
                 return null;
             }
 
-            var clampedLimit = Math.Clamp(limit, 1, MaxProducts);
-            var requestUri = $"{_endPoint}/products/?lang={CurrentCulture}&currency=USD&limit={clampedLimit}&offset={Offset}&categoryId={category.id}";  // 必須是 categoryId（小寫 d）；API 會默默忽略不認得的參數，回傳預設的新品清單
-            _logger.LogInformation("Calling GetStoreProduct with URI: {RequestUri}", requestUri);
+            // The store silently ignores a misspelled categoryId and returns new products.
+            return await GetProductsAsync($"categoryId={category.id}", limit, cancellationToken);
+        }
 
+        private Task<StoreProductDto?> GetProductsAsync(string filter, int limit, CancellationToken cancellationToken)
+        {
+            var clampedLimit = Math.Clamp(limit, 1, MaxProducts);
+            var requestUri = $"{_endPoint}/products/?lang={CurrentCulture}&currency=USD&limit={clampedLimit}&offset={Offset}&{filter}";
+            return _cache.GetAsync(requestUri, _cache.Settings.StoreProductsSeconds,
+                ct => LoadProductsAsync(requestUri, ct), cancellationToken);
+        }
+
+        private async Task<StoreProductDto?> LoadProductsAsync(string requestUri, CancellationToken cancellationToken)
+        {
             try
             {
                 var result = await _httpClient.GetFromJsonAsync<StoreProductDto>(requestUri, cancellationToken);
@@ -148,7 +107,7 @@ namespace NetStoneMCP.Services
             }
             catch (Exception ex) when (UpstreamException.ShouldWrap(ex, cancellationToken))
             {
-                _logger.LogError(ex, "Exception occurred in GetStoreProduct for category: {CategoryName}", name);
+                _logger.LogError(ex, "Failed to fetch store products.");
                 throw new UpstreamException("FFXIV Online Store", ex);
             }
         }

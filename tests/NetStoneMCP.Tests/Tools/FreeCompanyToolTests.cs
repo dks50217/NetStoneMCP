@@ -1,4 +1,3 @@
-using Microsoft.Extensions.Caching.Memory;
 using ModelContextProtocol;
 using Moq;
 using NetStone.Model.Parseables.FreeCompany.Members;
@@ -27,7 +26,7 @@ public class FreeCompanyToolTests
     [TestCase(0, 51)]
     public void InvalidPage_DoesNotStartCompanyLookup(int offset, int limit)
     {
-        using var cache = new MemoryCache(new MemoryCacheOptions());
+        using var cache = new ToolCache();
         var service = new Mock<INetStoneService>();
         var tool = new FreeCompanyTool(service.Object, cache);
         Assert.ThrowsAsync<McpException>(() => tool.GetFCMembers("FC", "World", offset, limit));
@@ -37,7 +36,7 @@ public class FreeCompanyToolTests
     [Test]
     public async Task FiltersApplyBeforePagingAndReuseTheWholeRoster()
     {
-        using var cache = new MemoryCache(new MemoryCacheOptions());
+        using var cache = new ToolCache();
         var service = SetUpCompany();
         service.Setup(s => s.GetFCMembers("42", 2, It.IsAny<CancellationToken>())).ReturnsAsync(FreeCompanyFixture.Page(2, Second));
         var tool = new FreeCompanyTool(service.Object, cache);
@@ -56,7 +55,7 @@ public class FreeCompanyToolTests
     [Test]
     public async Task MissingSecondPage_ReportsErrorAndDoesNotCachePartialRoster()
     {
-        using var cache = new MemoryCache(new MemoryCacheOptions());
+        using var cache = new ToolCache();
         var service = SetUpCompany();
         service.SetupSequence(s => s.GetFCMembers("42", 2, It.IsAny<CancellationToken>()))
             .ReturnsAsync((FreeCompanyMembers?)null)

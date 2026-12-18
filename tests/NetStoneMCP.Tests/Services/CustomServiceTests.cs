@@ -1,6 +1,5 @@
 using System;
 using System.Threading.Tasks;
-using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NetStoneMCP.Services;
@@ -51,7 +50,7 @@ namespace NetStoneMCP.Tests.Services
                 .SetupGet(g => g.Repository)
                 .Returns(mockRepositoriesClient.Object);
 
-            var cache = new MemoryCache(new MemoryCacheOptions());
+            using var cache = new ToolCache();
             var logger = NullLogger<CustomService>.Instance;
             var service = new CustomService(logger, cache, mockGithubClient.Object);
 

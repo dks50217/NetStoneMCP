@@ -1,4 +1,3 @@
-using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 using NetStoneMCP.Model;
 using System;
@@ -21,7 +20,7 @@ namespace NetStoneMCP.Services
     {
         private readonly HttpClient _httpClient;
         private readonly ILogger<LodeStoneNewsService>? _logger;
-        private readonly IMemoryCache? _cache;
+        private readonly ToolCache _cache;
         private readonly string _endPoint = "https://lodestonenews.com/news";
 
         private const string MaintenanceCacheKey = "Lodestone_Maintenance";
@@ -31,31 +30,23 @@ namespace NetStoneMCP.Services
         public LodeStoneNewsService(
             HttpClient httpClient, 
             ILogger<LodeStoneNewsService>? logger = null, 
-            IMemoryCache? cache = null)
+            ToolCache? cache = null)
         {
             _httpClient = httpClient;
             _logger = logger;
-            _cache = cache;
+            _cache = cache ?? ToolCache.Disabled;
         }
 
-        public async Task<LodeStoneNewsMaintenance?> GetCurrentMaintenances(CancellationToken cancellationToken = default)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (_cache != null && _cache.TryGetValue(MaintenanceCacheKey, out LodeStoneNewsMaintenance? cached) && cached != null)
-            {
-                return cached;
-            }
+        public Task<LodeStoneNewsMaintenance?> GetCurrentMaintenances(CancellationToken cancellationToken = default)
+            => _cache.GetAsync(MaintenanceCacheKey, _cache.Settings.MaintenanceSeconds, LoadCurrentMaintenances, cancellationToken);
 
+        private async Task<LodeStoneNewsMaintenance?> LoadCurrentMaintenances(CancellationToken cancellationToken)
+        {
             try
             {
                 var results = await _httpClient.GetFromJsonAsync<LodeStoneNewsMaintenance>(
                     $"{_endPoint}/maintenance/current", 
                     cancellationToken);
-
-                if (results != null)
-                {
-                    _cache?.Set(MaintenanceCacheKey, results, TimeSpan.FromMinutes(5));
-                }
 
                 return results;
             }
@@ -66,14 +57,11 @@ namespace NetStoneMCP.Services
             }
         }
 
-        public async Task<IEnumerable<LodeStoneNewsItem>?> GetTopics(CancellationToken cancellationToken = default)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (_cache != null && _cache.TryGetValue(TopicsCacheKey, out IEnumerable<LodeStoneNewsItem>? cached) && cached != null)
-            {
-                return cached;
-            }
+        public Task<IEnumerable<LodeStoneNewsItem>?> GetTopics(CancellationToken cancellationToken = default)
+            => _cache.GetAsync(TopicsCacheKey, _cache.Settings.TopicsSeconds, LoadTopics, cancellationToken);
 
+        private async Task<IEnumerable<LodeStoneNewsItem>?> LoadTopics(CancellationToken cancellationToken)
+        {
             try
             {
                 var results = await _httpClient.GetFromJsonAsync<IEnumerable<LodeStoneNewsItem>>(
@@ -83,7 +71,6 @@ namespace NetStoneMCP.Services
                 if (results != null)
                 {
                     var list = results as IReadOnlyList<LodeStoneNewsItem> ?? new List<LodeStoneNewsItem>(results);
-                    _cache?.Set(TopicsCacheKey, (IEnumerable<LodeStoneNewsItem>)list, TimeSpan.FromMinutes(10));
                     return list;
                 }
 
@@ -96,25 +83,16 @@ namespace NetStoneMCP.Services
             }
         }
 
-        public async Task<LodeStoneNewsItem?> GetPost(string id, CancellationToken cancellationToken = default)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var cacheKey = $"{PostCacheKeyPrefix}{id}";
-            if (_cache != null && _cache.TryGetValue(cacheKey, out LodeStoneNewsItem? cached) && cached != null)
-            {
-                return cached;
-            }
+        public Task<LodeStoneNewsItem?> GetPost(string id, CancellationToken cancellationToken = default)
+            => _cache.GetAsync(PostCacheKeyPrefix + id, _cache.Settings.PostSeconds, ct => LoadPost(id, ct), cancellationToken);
 
+        private async Task<LodeStoneNewsItem?> LoadPost(string id, CancellationToken cancellationToken)
+        {
             try
             {
                 var results = await _httpClient.GetFromJsonAsync<LodeStoneNewsItem>(
                     $"{_endPoint}/posts/{Uri.EscapeDataString(id)}", 
                     cancellationToken);
-
-                if (results != null)
-                {
-                    _cache?.Set(cacheKey, results, TimeSpan.FromMinutes(30));
-                }
 
                 return results;
             }
