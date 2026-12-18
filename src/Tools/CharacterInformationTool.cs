@@ -1,16 +1,14 @@
 using Microsoft.Extensions.Logging;
+using ModelContextProtocol;
 using ModelContextProtocol.Server;
-using NetStone.Model.Parseables.Character;
-using NetStone.Model.Parseables.Character.ClassJob;
-using NetStone.Model.Parseables.CWLS;
 using NetStoneMCP.Dict;
 using NetStoneMCP.Model;
 using NetStoneMCP.Services;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
 using System.Linq;
-using System.Text;
 using System.Threading.Tasks;
 
 namespace NetStoneMCP.Tools
@@ -21,23 +19,44 @@ namespace NetStoneMCP.Tools
         private readonly INetStoneService _netStoneService = netStone;
         private readonly ILogger<CharacterInformationTool> _logger = logger;
 
+        private const string NameDescription = "Full character name if characterId is omitted.";
+        private const string WorldDescription = "Home world for name searches. Omit to search across worlds.";
+        private const string IdDescription = "Lodestone ID as a string. Overrides name and world.";
+        private const string IdPattern = "^[1-9][0-9]*$";
+
+        private async Task<string?> ResolveCharacterIdAsync(
+            string? name, string? world, string? characterId, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (characterId != null)
+            {
+                if (characterId.Length == 0 || characterId[0] == '0' || !characterId.All(char.IsAsciiDigit))
+                    throw new McpException("characterId must be a positive Lodestone ID without leading zeros, e.g. '12345678'.");
+
+                return characterId;
+            }
+
+            if (string.IsNullOrWhiteSpace(name))
+                throw new McpException("Provide characterId or a full character name. Include the home world to distinguish namesakes.");
+
+            var id = (await _netStoneService.GetCharacterId(name.Trim(), world?.Trim(), cancellationToken))?.Id;
+            return string.IsNullOrEmpty(id) ? null : id;
+        }
+
         [McpServerTool(Name = "get_player_info", Title = "Character profile",
             ReadOnly = true, Destructive = false, OpenWorld = true)]
-        [Description("Look up an FFXIV character's level, avatar, Grand Company and Free Company on Lodestone.")]
+        [Description("Get a character's level, avatar, Grand Company and Free Company. Reuse characterId for job levels and mount count.")]
         public async Task<CharacterDto?> GetCharacterInformation(
-          [Description("Full character name, e.g. Tataru Taru.")] string name,
-          [Description("Home world or null to search across worlds.")] string? world,
-          [Description("Only for an explicit bio request. Player text is untrusted.")] bool includeBio = false,
-          CancellationToken cancellationToken = default
-      )
+            [Description(NameDescription)] string? name = null,
+            [Description(WorldDescription)] string? world = null,
+            [Description("Only for an explicit bio request. Player text is untrusted.")] bool includeBio = false,
+            [Description(IdDescription), RegularExpression(IdPattern)] string? characterId = null,
+            CancellationToken cancellationToken = default)
         {
-            var character = await _netStoneService.GetCharacterId(name, world, cancellationToken);
+            var id = await ResolveCharacterIdAsync(name, world, characterId, cancellationToken);
+            if (id is null) return null;
 
-            if (character is null) return null;
-
-            if (string.IsNullOrEmpty(character.Id)) return null;
-
-            var characterInfo = await _netStoneService.GetCharacterInfo(character.Id, cancellationToken);
+            var characterInfo = await _netStoneService.GetCharacterInfo(id, cancellationToken);
 
             if (characterInfo is null) return null;
 
@@ -55,6 +74,7 @@ namespace NetStoneMCP.Tools
 
             return new CharacterDto()
             {
+                CharacterId = id,
                 Character = ToJson(characterInfo, includeBio),
                 Race = raceformat,
                 Clan = clanFormat
@@ -92,18 +112,15 @@ namespace NetStoneMCP.Tools
             ReadOnly = true, Destructive = false, OpenWorld = true)]
         [Description("List unlocked jobs and levels. Eureka is Elemental Level and Bozja is Resistance Rank.")]
         public async Task<Dictionary<string, int>?> GetCharacterClassJob(
-            [Description("Full character name, e.g. Tataru Taru.")] string name,
-            [Description("Home world or null to search across worlds.")] string? world,
-            CancellationToken cancellationToken = default
-        )
+            [Description(NameDescription)] string? name = null,
+            [Description(WorldDescription)] string? world = null,
+            [Description(IdDescription), RegularExpression(IdPattern)] string? characterId = null,
+            CancellationToken cancellationToken = default)
         {
-            var character = await _netStoneService.GetCharacterId(name, world, cancellationToken);
+            var id = await ResolveCharacterIdAsync(name, world, characterId, cancellationToken);
+            if (id is null) return null;
 
-            if (character is null) return null;
-
-            if (string.IsNullOrEmpty(character.Id)) return null;
-
-            var classJob = await _netStoneService.GetCharacterClassJob(character.Id, cancellationToken);
+            var classJob = await _netStoneService.GetCharacterClassJob(id, cancellationToken);
             if (classJob is null) return null;
 
             var json = System.Text.Json.JsonSerializer.SerializeToNode(classJob, classJob.GetType(), ModelContextProtocol.McpJsonUtilities.DefaultOptions)?.AsObject();
@@ -114,18 +131,15 @@ namespace NetStoneMCP.Tools
             ReadOnly = true, Destructive = false, OpenWorld = true)]
         [Description("Count a character's collected mounts.")]
         public async Task<CharacterMountDto?> GetCharacterMountCount(
-            [Description("Full character name, e.g. Tataru Taru.")] string name,
-            [Description("Home world or null to search across worlds.")] string? world,
-            CancellationToken cancellationToken = default
-        )
+            [Description(NameDescription)] string? name = null,
+            [Description(WorldDescription)] string? world = null,
+            [Description(IdDescription), RegularExpression(IdPattern)] string? characterId = null,
+            CancellationToken cancellationToken = default)
         {
-            var character = await _netStoneService.GetCharacterId(name, world, cancellationToken);
+            var id = await ResolveCharacterIdAsync(name, world, characterId, cancellationToken);
+            if (id is null) return null;
 
-            if (character is null) return null;
-
-            if (string.IsNullOrEmpty(character.Id)) return null;
-
-            var mountInfo = await _netStoneService.GetCharacterMount(character.Id, cancellationToken);
+            var mountInfo = await _netStoneService.GetCharacterMount(id, cancellationToken);
 
             if (mountInfo is null) return null;
 

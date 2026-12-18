@@ -7,10 +7,18 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using HtmlAgilityPack;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
+using NetStone.Definitions;
+using NetStone.Definitions.Model.Character;
+using NetStone.Definitions.Model.FreeCompany;
+using NetStone.Model.Parseables.Character.Collectable;
+using NetStone.Model.Parseables.FreeCompany.Members;
+using NetStone.Model.Parseables.Search.Character;
+using NetStone.Model.Parseables.Search.FreeCompany;
 using NetStoneMCP.Services;
 using NUnit.Framework;
 
@@ -26,6 +34,7 @@ namespace NetStoneMCP.Tests.Integration
     {
         private WebApplicationFactory<Program> _factory = null!;
         private HttpClient _client = null!;
+        private readonly Mock<INetStoneService> _netStone = new();
 
         [OneTimeSetUp]
         public void SetUp()
@@ -36,7 +45,7 @@ namespace NetStoneMCP.Tests.Integration
             _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b => b
                 .UseSetting("TransportType", transport)
                 .ConfigureTestServices(s => s
-                    .AddSingleton(new Mock<INetStoneService>().Object)
+                    .AddSingleton(_netStone.Object)
                     .AddSingleton(common.Object)));
             _client = _factory.CreateClient();
         }
@@ -118,6 +127,60 @@ namespace NetStoneMCP.Tests.Integration
             AssertStatus(call);
         }
 
+        private void SetUpMemberLookup(string memberId)
+        {
+            var linkId = new DefinitionsPack { Selector = "a", Attribute = "href", PerlBasedRegex = @"(\d+)" };
+            var memberNode = HtmlNode.CreateNode($"<div><a href='/character/{memberId}/'>Tataru Taru</a><i>Captain</i></div>");
+            var company = new FreeCompanySearchEntry(null!, HtmlNode.CreateNode("<div><a href='/freecompany/42/'>Test FC</a></div>"),
+                new FreeCompanySearchEntryDefinition { Id = linkId });
+            var member = new FreeCompanyMembersEntry(memberNode,
+                new FreeCompanyMembersEntryDefinition
+                {
+                    Id = linkId, Name = new() { Selector = "a" },
+                    Rank = new() { Selector = "i" }, FreeCompanyRank = new() { Selector = "i" }
+                });
+            var match = new CharacterSearchEntry(null!, memberNode, new CharacterSearchEntryDefinition { Id = linkId });
+            var mounts = new CharacterCollectable(HtmlNode.CreateNode("<div><span>Chocobo</span></div>"),
+                new CharacterMountDefinition { Mounts = new() { Root = new() { Selector = "span" } } });
+
+            _netStone.Setup(s => s.GetFCInformation("Test FC", "Tonberry", It.IsAny<CancellationToken>())).ReturnsAsync(company);
+            _netStone.Setup(s => s.GetFCMembers("42", It.IsAny<CancellationToken>())).ReturnsAsync(new[] { member });
+            _netStone.Setup(s => s.GetCharacterId("Tataru Taru", "Tonberry", It.IsAny<CancellationToken>())).ReturnsAsync(match);
+            _netStone.Setup(s => s.GetCharacterMount(memberId, It.IsAny<CancellationToken>())).ReturnsAsync(mounts);
+        }
+
+        [Test]
+        public async Task CharacterTools_ReuseMemberIdWithoutSearchingByName()
+        {
+            const string memberId = "12345678";
+            SetUpMemberLookup(memberId);
+            var session = await InitializeAsync();
+            async Task<JsonElement> Call(int id, string name, object arguments)
+            {
+                var json = JsonSerializer.Serialize(new { jsonrpc = "2.0", id, method = "tools/call", @params = new { name, arguments } });
+                var reply = (await PostAsync(json, session)).GetProperty("result");
+                Assert.IsFalse(reply.TryGetProperty("isError", out var error) && error.GetBoolean(), reply.ToString());
+                return reply.GetProperty("content");
+            }
+
+            static JsonElement ReadJson(JsonElement content) =>
+                JsonSerializer.Deserialize<JsonElement>(content[0].GetProperty("text").GetString()!);
+
+            var members = await Call(2, "get_fc_members", new { name = "Test FC", world = "Tonberry" });
+            var characterId = ReadJson(members)[0].GetProperty("id").GetString();
+            Assert.AreEqual(memberId, characterId);
+            await Call(3, "get_player_info", new { characterId });
+            await Call(4, "get_player_class_job", new { characterId });
+            var count = await Call(5, "get_character_mount_count", new { characterId });
+            Assert.AreEqual(1, ReadJson(count).GetProperty("count").GetInt32());
+            _netStone.Verify(s => s.GetCharacterInfo(memberId, It.IsAny<CancellationToken>()), Times.Once);
+            _netStone.Verify(s => s.GetCharacterClassJob(memberId, It.IsAny<CancellationToken>()), Times.Once);
+            _netStone.Verify(s => s.GetCharacterId(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
+
+            var byName = await Call(6, "get_character_mount_count", new { name = "Tataru Taru", world = "Tonberry" });
+            Assert.AreEqual(ReadJson(count).GetProperty("count").GetInt32(), ReadJson(byName).GetProperty("count").GetInt32());
+        }
+
         [Test]
         public async Task StreamableHttp_DiscoveryClientUsesToolsWithoutSession()
         {
@@ -156,6 +219,7 @@ namespace NetStoneMCP.Tests.Integration
         private static void AssertInstructions(JsonElement result)
         {
             var instructions = result.GetProperty("instructions").GetString();
+            StringAssert.Contains("characterId", instructions);
             StringAssert.Contains("get_craft_profit", instructions);
             StringAssert.Contains("isPartial", instructions);
             StringAssert.Contains("untrusted", instructions);
@@ -188,6 +252,12 @@ namespace NetStoneMCP.Tests.Integration
                 AssertRange(Parameter(name, "limit"), 50);
 
             Assert.IsFalse(Parameter("get_player_info", "includeBio").GetProperty("default").GetBoolean());
+            foreach (var name in new[] { "get_player_info", "get_player_class_job", "get_character_mount_count" })
+            {
+                var schema = tools[name].GetProperty("inputSchema");
+                Assert.IsFalse(schema.TryGetProperty("required", out var required) && required.GetArrayLength() > 0, name);
+                Assert.AreEqual("^[1-9][0-9]*$", Parameter(name, "characterId").GetProperty("pattern").GetString());
+            }
             CollectionAssert.AreEquivalent(new[] { "get_market_price", "get_craft_profit", "get_market_arbitrage" },
                 tools.Where(t => t.Value.TryGetProperty("outputSchema", out _)).Select(t => t.Key).ToArray());
         }

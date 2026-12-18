@@ -31,7 +31,7 @@ namespace NetStoneMCP.Tools
 
         [McpServerTool(Name = "get_fc_members", Title = "FC members",
             ReadOnly = true, Destructive = false, OpenWorld = true)]
-        [Description("List FC members with names, character IDs and both Grand Company and FC ranks.")]
+        [Description("List FC members and ranks. Pass a member's id as characterId to character tools.")]
         public async Task<IEnumerable<FcMemberDto>?> GetFCMembers(
             [Description("Free Company name.")] string name,
             [Description("World, e.g. Bahamut.")] string world,
