@@ -3,7 +3,6 @@ using ModelContextProtocol;
 using ModelContextProtocol.Server;
 using NetStoneMCP.Model;
 using NetStoneMCP.Services;
-using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
 using System.Threading;
@@ -14,35 +13,52 @@ namespace NetStoneMCP.Tools
     [McpServerToolType]
     public class CollectTool(IFFXIVCollectService collectService)
     {
-        // 名稱留空時 FFXIV Collect 回傳整份清單（坐騎 356 筆約 4 萬 token、成就 4,000 筆），所以只給總數＋前幾筆
-        public const int MaxResults = 20;
-
-        private static CollectSearchPage<T>? Page<T>(IEnumerable<T>? items, string name)
-        {
-            if (items is null) return null;
-            var list = items.ToList();
-            return new(list.Count, string.IsNullOrWhiteSpace(name) ? [] : list.Take(MaxResults).ToList());
-        }
+        private const string NameDescription = "English or Japanese name. Leave empty to match all names.";
+        private const string CountDescription = "Defaults to true for an empty name. Set false to browse all names.";
+        private const string PatchDescription = "Exact patch number as a string, e.g. 4.45.";
 
         [McpServerTool(Name = "search_ffxiv_collectable", Title = "Collectables",
             ReadOnly = true, Destructive = false, OpenWorld = true)]
-        [Description("Find acquisition sources, patch and ownership on FFXIV Collect. Spells are Blue Mage spells, fashions are accessories, orchestrions are music rolls. Returns total and up to 20 matches.")]
-        public async Task<CollectSearchPage<CollectItemDto>?> SearchCollectable(
+        [Description("Find acquisition sources, patch and ownership on FFXIV Collect. Spells are Blue Mage spells, fashions are accessories, orchestrions are music rolls.")]
+        public async Task<SearchPage<CollectItemDto>?> SearchCollectable(
             [AllowedValues("mounts", "minions", "emotes", "hairstyles", "orchestrions", "spells", "bardings", "fashions")] string category,
-            [Description("English or Japanese name. Use an empty string for count only.")] string name,
+            [Description(NameDescription)] string name = "",
+            [Range(0, int.MaxValue), Description(Pagination.OffsetDescription)] int offset = 0,
+            [Range(1, Pagination.MaxLimit)] int limit = Pagination.DefaultLimit,
+            [Description(PatchDescription)] string? patch = null,
+            [Description(CountDescription)] bool? countOnly = null,
             CancellationToken cancellationToken = default)
         {
+            var page = new Pagination(offset, limit);
             if (string.IsNullOrWhiteSpace(category) || FFXIVCollectService.NormalizeCategory(category) is null)
                 throw new McpException($"Unknown category '{category}'. Use one of: {FFXIVCollectService.Categories}.");
-            return Page(await collectService.SearchCollectablesAsync(category, name, cancellationToken), name);
+
+            var matches = await collectService.SearchCollectablesAsync(category, name.Trim(), cancellationToken);
+            patch = patch?.Trim();
+            if (!string.IsNullOrEmpty(patch)) matches = matches?.Where(item => item.Patch == patch);
+            return page.Apply(matches, countOnly ?? string.IsNullOrWhiteSpace(name));
         }
 
         [McpServerTool(Name = "get_ffxiv_achievement", Title = "Achievements",
             ReadOnly = true, Destructive = false, OpenWorld = true)]
-        [Description("Find achievement requirements, points and rewards. Returns total and up to 20 matches.")]
-        public async Task<CollectSearchPage<CollectAchievementDto>?> GetAchievement(
-            [Description("English or Japanese name. Use an empty string for count only.")] string name,
+        [Description("Find achievement requirements, points and rewards.")]
+        public async Task<SearchPage<CollectAchievementDto>?> GetAchievement(
+            [Description(NameDescription)] string name = "",
+            [Range(0, int.MaxValue), Description(Pagination.OffsetDescription)] int offset = 0,
+            [Range(1, Pagination.MaxLimit)] int limit = Pagination.DefaultLimit,
+            [Description("Exact achievement category name, case-insensitive.")] string? category = null,
+            [Description(PatchDescription)] string? patch = null,
+            [Description(CountDescription)] bool? countOnly = null,
             CancellationToken cancellationToken = default)
-            => Page(await collectService.SearchAchievementsAsync(name, cancellationToken), name);
+        {
+            var page = new Pagination(offset, limit);
+            var matches = await collectService.SearchAchievementsAsync(name.Trim(), cancellationToken);
+            category = category?.Trim();
+            patch = patch?.Trim();
+            if (!string.IsNullOrEmpty(category))
+                matches = matches?.Where(item => string.Equals(item.Category?.Name, category, StringComparison.OrdinalIgnoreCase));
+            if (!string.IsNullOrEmpty(patch)) matches = matches?.Where(item => item.Patch == patch);
+            return page.Apply(matches, countOnly ?? string.IsNullOrWhiteSpace(name));
+        }
     }
 }

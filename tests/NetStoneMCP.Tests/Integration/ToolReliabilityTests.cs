@@ -129,6 +129,10 @@ public class ToolReliabilityTests
     [TestCase("get_market_price", """{"worldOrDataCenter":" ","item":"Potion"}""", "world")]
     [TestCase("get_craft_profit", """{"worldOrDataCenter":"Mana","item":"-1"}""", "positive item ID")]
     [TestCase("search_ffxiv_collectable", """{"category":"unknown","name":""}""", "Unknown category")]
+    [TestCase("search_ffxiv_collectable", """{"category":"mounts","offset":-1}""", "offset")]
+    [TestCase("search_ffxiv_collectable", """{"category":"mounts","limit":51}""", "limit")]
+    [TestCase("get_ffxiv_achievement", """{"limit":0}""", "limit")]
+    [TestCase("get_ffxiv_achievement", """{"offset":-1}""", "offset")]
     public async Task InvalidArgumentsFailBeforeAnyUpstreamRequest(string tool, string json, string expected)
     {
         var before = _requests;
@@ -152,6 +156,8 @@ public class ToolReliabilityTests
         var page = JsonSerializer.Deserialize<JsonElement>(result.GetProperty("content")[0].GetProperty("text").GetString()!);
         Assert.AreEqual(1, page.GetProperty("total").GetInt32());
         Assert.AreEqual(0, page.GetProperty("results").GetArrayLength());
+        Assert.IsFalse(page.GetProperty("hasMore").GetBoolean());
+        Assert.IsFalse(page.TryGetProperty("nextOffset", out _));
     }
 
     [TestCase("101", "Universalis is temporarily unavailable")]
