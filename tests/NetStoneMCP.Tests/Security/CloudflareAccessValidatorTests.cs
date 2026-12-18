@@ -91,6 +91,29 @@ public class CloudflareAccessValidatorTests
     }
 
     [Test]
+    public async Task FailedKeyFetch_BacksOffInsteadOfRefetchingOnEveryRequest()
+    {
+        var key = NewKey("k1");
+        var clock = new ManualClock(DateTimeOffset.UtcNow);
+        var fetches = 0;
+        var cloudflareDown = true;
+        var validator = new CloudflareAccessValidator(Team, Aud, fetchJwks: _ =>
+        {
+            fetches++;
+            return cloudflareDown ? throw new HttpRequestException("unreachable") : Task.FromResult(Jwks(key));
+        }, timeProvider: clock);
+
+        Assert.That(await validator.ValidateAsync(Token(key)), Is.Null);
+        Assert.That(await validator.ValidateAsync(Token(key)), Is.Null);
+        Assert.That(fetches, Is.EqualTo(1), "second request reuses the failure instead of waiting on Cloudflare again");
+
+        cloudflareDown = false;
+        clock.Now += CloudflareAccessValidator.RetryAfterFailedFetch;
+        Assert.That(await validator.ValidateAsync(Token(key)), Is.EqualTo("alice@example.com"));
+        Assert.That(fetches, Is.EqualTo(2));
+    }
+
+    [Test]
     public async Task NotConfigured_ReturnsNull()
     {
         var key = NewKey("k1");
@@ -121,6 +144,7 @@ public class CloudflareAccessValidatorTests
 
         Assert.That(called, Is.True);
         Assert.That(context.Items[ExternalApiKeyMiddleware.KeyNameItem], Is.EqualTo("access:alice@example.com"));
+        Assert.That(context.User.Identity?.Name, Is.EqualTo("access:alice@example.com"));
     }
 
     [Test]
@@ -141,5 +165,11 @@ public class CloudflareAccessValidatorTests
         await middleware.InvokeAsync(context);
 
         Assert.That(context.Response.StatusCode, Is.EqualTo(StatusCodes.Status401Unauthorized));
+    }
+
+    private sealed class ManualClock(DateTimeOffset now) : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = now;
+        public override DateTimeOffset GetUtcNow() => Now;
     }
 }

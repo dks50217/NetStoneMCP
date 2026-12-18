@@ -15,24 +15,29 @@ public sealed class CloudflareAccessValidator
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(10) };
     private static readonly TimeSpan KeysMaxAge = TimeSpan.FromHours(1);
     private static readonly TimeSpan MinRefreshInterval = TimeSpan.FromMinutes(1);
+    // After a failed fetch, wait this long before the next try, so requests don't each wait out the HTTP timeout while Cloudflare is unreachable.
+    public static readonly TimeSpan RetryAfterFailedFetch = TimeSpan.FromSeconds(30);
 
     private readonly string? _teamDomain;
     private readonly string? _audience;
     private readonly Func<CancellationToken, Task<string>> _fetchJwks;
     private readonly ILogger? _logger;
+    private readonly TimeProvider _time;
     private readonly JsonWebTokenHandler _handler = new();
     private readonly SemaphoreSlim _refreshLock = new(1, 1);
     private IList<SecurityKey> _keys = [];
     private DateTimeOffset _keysFetchedAt = DateTimeOffset.MinValue;
+    private long _nextFetchAttemptTicks; // 0 when the last fetch succeeded
 
     /// <param name="teamDomain">e.g. https://myteam.cloudflareaccess.com</param>
     /// <param name="audience">The Access application's AUD tag.</param>
     /// <param name="fetchJwks">Override for tests; defaults to GET {teamDomain}/cdn-cgi/access/certs.</param>
-    public CloudflareAccessValidator(string? teamDomain, string? audience, ILogger? logger = null, Func<CancellationToken, Task<string>>? fetchJwks = null)
+    public CloudflareAccessValidator(string? teamDomain, string? audience, ILogger? logger = null, Func<CancellationToken, Task<string>>? fetchJwks = null, TimeProvider? timeProvider = null)
     {
         _teamDomain = string.IsNullOrWhiteSpace(teamDomain) ? null : teamDomain.Trim().TrimEnd('/');
         _audience = string.IsNullOrWhiteSpace(audience) ? null : audience.Trim();
         _logger = logger;
+        _time = timeProvider ?? TimeProvider.System;
         _fetchJwks = fetchJwks ?? (ct => Http.GetStringAsync($"{_teamDomain}/cdn-cgi/access/certs", ct));
     }
 
@@ -83,9 +88,8 @@ public sealed class CloudflareAccessValidator
 
     private async Task<IList<SecurityKey>> GetKeysAsync(bool forceRefresh, CancellationToken cancellationToken)
     {
-        var age = DateTimeOffset.UtcNow - _keysFetchedAt;
-        var stale = _keys.Count == 0 || age > KeysMaxAge || (forceRefresh && age > MinRefreshInterval);
-        if (!stale)
+        var now = _time.GetUtcNow();
+        if (!IsStale(now, forceRefresh) || now.UtcTicks < Volatile.Read(ref _nextFetchAttemptTicks))
         {
             return _keys;
         }
@@ -93,18 +97,25 @@ public sealed class CloudflareAccessValidator
         await _refreshLock.WaitAsync(cancellationToken);
         try
         {
-            age = DateTimeOffset.UtcNow - _keysFetchedAt;
-            if (_keys.Count == 0 || age > KeysMaxAge || (forceRefresh && age > MinRefreshInterval))
+            now = _time.GetUtcNow();
+            if (IsStale(now, forceRefresh) && now.UtcTicks >= Volatile.Read(ref _nextFetchAttemptTicks))
             {
                 var json = await _fetchJwks(cancellationToken);
                 _keys = new JsonWebKeySet(json).GetSigningKeys();
-                _keysFetchedAt = DateTimeOffset.UtcNow;
+                _keysFetchedAt = _time.GetUtcNow();
+                Volatile.Write(ref _nextFetchAttemptTicks, 0);
             }
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or ArgumentException)
         {
-            // Keep using the previous keys if Cloudflare can't be reached.
-            _logger?.LogError(ex, "Could not fetch Cloudflare Access signing keys from {TeamDomain}.", _teamDomain);
+            // Keep using the previous keys if Cloudflare can't be reached, and back off before the next try.
+            // A request the client itself cancelled says nothing about Cloudflare, so it doesn't start a back-off.
+            if (!cancellationToken.IsCancellationRequested)
+            {
+                Volatile.Write(ref _nextFetchAttemptTicks, (_time.GetUtcNow() + RetryAfterFailedFetch).UtcTicks);
+                _logger?.LogError(ex, "Could not fetch Cloudflare Access signing keys from {TeamDomain}; retrying in {Seconds}s.",
+                    _teamDomain, RetryAfterFailedFetch.TotalSeconds);
+            }
         }
         finally
         {
@@ -112,5 +123,11 @@ public sealed class CloudflareAccessValidator
         }
 
         return _keys;
+    }
+
+    private bool IsStale(DateTimeOffset now, bool forceRefresh)
+    {
+        var age = now - _keysFetchedAt;
+        return _keys.Count == 0 || age > KeysMaxAge || (forceRefresh && age > MinRefreshInterval);
     }
 }

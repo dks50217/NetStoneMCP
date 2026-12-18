@@ -64,6 +64,51 @@ public class ApiKeyStoreTests
     }
 
     [Test]
+    public void FindName_ExpiredKey_IsRejected()
+    {
+        var clock = new ManualClock(new DateTimeOffset(2027, 1, 1, 0, 0, 0, TimeSpan.Zero));
+        WriteKeys("""
+            [
+              { "name": "alice", "key": "a-key", "expires": "2027-01-31T00:00:00Z" },
+              { "name": "bob", "key": "b-key", "expires": "2026-12-31T00:00:00Z" },
+              { "name": "carol", "key": "c-key" }
+            ]
+            """);
+        var store = new ApiKeyStore(null, _file, timeProvider: clock);
+
+        Assert.That(store.FindName("a-key"), Is.EqualTo("alice"));
+        Assert.That(store.FindName("b-key"), Is.Null);
+        Assert.That(store.FindName("c-key"), Is.EqualTo("carol"));
+
+        clock.Now = new DateTimeOffset(2027, 2, 1, 0, 0, 0, TimeSpan.Zero);
+        Assert.That(store.FindName("a-key"), Is.Null);
+        Assert.That(store.FindName("c-key"), Is.EqualTo("carol"));
+    }
+
+    [Test]
+    public void FindName_ReadDuringSave_RetriesEvenWhenTimestampAndSizeDontChange()
+    {
+        var clock = new ManualClock(DateTimeOffset.UtcNow);
+        WriteKeys("""[ { "name": "alice", "key": "a-key" } ]""");
+        var store = new ApiKeyStore(null, _file, timeProvider: clock);
+        Assert.That(store.FindName("a-key"), Is.EqualTo("alice"));
+
+        // A save caught half-way, then finished within the same timestamp tick and at the same size.
+        const string saved = """[ { "name": "alice", "key": "a-key", "enabled": false } ]""";
+        var stamp = DateTime.UtcNow.AddSeconds(5);
+        File.WriteAllText(_file, saved[..^1] + " ");
+        File.SetLastWriteTimeUtc(_file, stamp);
+        Assert.That(store.FindName("a-key"), Is.EqualTo("alice"), "broken read keeps the previous keys");
+
+        File.WriteAllText(_file, saved);
+        File.SetLastWriteTimeUtc(_file, stamp);
+        Assert.That(store.FindName("a-key"), Is.EqualTo("alice"), "no retry before the delay");
+
+        clock.Now += ApiKeyStore.RetryAfterFailedRead;
+        Assert.That(store.FindName("a-key"), Is.Null, "revocation applies after the retry");
+    }
+
+    [Test]
     public void FindName_MissingFile_OnlyOwnerKeyWorks()
     {
         var store = new ApiKeyStore("owner-key", _file);
@@ -78,5 +123,11 @@ public class ApiKeyStoreTests
     {
         Assert.That(new ApiKeyStore(null, null).IsConfigured, Is.False);
         Assert.That(new ApiKeyStore("", " ").IsConfigured, Is.False);
+    }
+
+    private sealed class ManualClock(DateTimeOffset now) : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = now;
+        public override DateTimeOffset GetUtcNow() => Now;
     }
 }

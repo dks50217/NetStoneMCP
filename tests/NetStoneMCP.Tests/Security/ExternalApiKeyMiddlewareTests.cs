@@ -81,6 +81,8 @@ public class ExternalApiKeyMiddlewareTests
 
         Assert.That(nextCalled(), Is.True);
         Assert.That(context.Items[ExternalApiKeyMiddleware.KeyNameItem], Is.EqualTo(ApiKeyStore.OwnerName));
+        Assert.That(context.User.Identity?.IsAuthenticated, Is.True);
+        Assert.That(context.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value, Is.EqualTo(ApiKeyStore.OwnerName));
     }
 
     [Test]
