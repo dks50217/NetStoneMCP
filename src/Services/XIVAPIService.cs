@@ -16,6 +16,8 @@ namespace NetStoneMCP.Services
         public Task<IEnumerable<XivapiRecipeResultDto>?> GetRecipesByItemIdAsync(int itemId, CancellationToken cancellationToken = default);
         /// <summary>把物品名稱（英文）或數字 ID 解析成物品 ID；所有名稱共用 1 次精確比對請求</summary>
         public Task<ItemResolution> ResolveItemsAsync(IEnumerable<string> items, CancellationToken cancellationToken = default);
+        /// <summary>物品 ID → 繁中名稱</summary>
+        public Task<Dictionary<int, string>> GetChineseNamesAsync(CancellationToken cancellationToken = default);
     }
 
     public class XIVAPIService : IXIVAPIService
@@ -183,12 +185,15 @@ namespace NetStoneMCP.Services
             return result;
         }
 
-        private static bool IsChinese(string s) => s.Any(c => c is >= '\u3400' and <= '\u9FFF');
+        public Task<Dictionary<int, string>> GetChineseNamesAsync(CancellationToken cancellationToken = default) =>
+            _cache.GetAsync("TwItemNames", _cache.Settings.XivapiSeconds, LoadTwNamesAsync, cancellationToken);
+
+        public static bool IsChinese(string s) => s.Any(c => c is >= '\u3400' and <= '\u9FFF');
 
         // 完全同名排最前，其次開頭相同，再依名稱長度（越短越接近）
         private async Task<List<XivapiResult>> SearchChineseAsync(string name, CancellationToken ct)
         {
-            var names = await _cache.GetAsync("TwItemNames", _cache.Settings.XivapiSeconds, LoadTwNamesAsync, ct);
+            var names = await GetChineseNamesAsync(ct);
             return names.Where(n => n.Value.Contains(name, StringComparison.Ordinal))
                 .OrderBy(n => n.Value == name ? 0 : n.Value.StartsWith(name, StringComparison.Ordinal) ? 1 : 2)
                 .ThenBy(n => n.Value.Length).ThenBy(n => n.Key)

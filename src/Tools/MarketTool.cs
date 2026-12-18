@@ -44,7 +44,19 @@ namespace NetStoneMCP.Tools
         {
             RequireMarketScope(worldOrDataCenter);
             var id = (await xivapiService.ResolveRequiredAsync([item], cancellationToken))[0].ItemId;
-            return await craftProfitService.GetCraftProfitAsync(worldOrDataCenter, id, cancellationToken);
+            var result = await craftProfitService.GetCraftProfitAsync(worldOrDataCenter, id, cancellationToken);
+            // 用中文問就用中文回：配方資料只有英文，名稱換成繁中（對照表沒有的保留英文）
+            if (result != null && XIVAPIService.IsChinese(item))
+            {
+                var zh = await xivapiService.GetChineseNamesAsync(cancellationToken);
+                result.Name = zh.GetValueOrDefault(result.ItemId, result.Name);
+                void Translate(IEnumerable<CraftNodeDto> nodes)
+                {
+                    foreach (var n in nodes) { n.Name = zh.GetValueOrDefault(n.ItemId, n.Name ?? ""); Translate(n.Materials); }
+                }
+                Translate(result.Materials);
+            }
+            return result;
         }
 
         [McpServerTool(Name = "get_market_arbitrage", Title = "Market arbitrage",

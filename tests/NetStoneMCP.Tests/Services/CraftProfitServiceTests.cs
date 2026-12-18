@@ -19,6 +19,7 @@ namespace NetStoneMCP.Tests.Services
                     failing.Contains(itemId) ? throw new UpstreamException("XIVAPI", new HttpRequestException())
                     : recipes.TryGetValue(itemId, out var r) ? new[] { r } : System.Array.Empty<XivapiRecipeResultDto>());
             public Task<ItemResolution> ResolveItemsAsync(IEnumerable<string> items, CancellationToken cancellationToken = default) => Task.FromResult(new ItemResolution());
+            public Task<Dictionary<int, string>> GetChineseNamesAsync(CancellationToken cancellationToken = default) => Task.FromResult(new Dictionary<int, string>());
         }
 
         private class FakeUniversalis(Dictionary<int, UniversalisMarketDto> markets) : IUniversalisService

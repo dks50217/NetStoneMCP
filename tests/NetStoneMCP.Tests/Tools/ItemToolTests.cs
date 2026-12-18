@@ -29,6 +29,9 @@ namespace NetStoneMCP.Tests.Tools
             public Task<ItemResolution> ResolveItemsAsync(IEnumerable<string> items, System.Threading.CancellationToken cancellationToken = default)
                 => Task.FromResult(new ItemResolution());
 
+            public Task<Dictionary<int, string>> GetChineseNamesAsync(System.Threading.CancellationToken cancellationToken = default)
+                => Task.FromResult(new Dictionary<int, string>());
+
             public Task<IEnumerable<XivapiRecipeResultDto>?> GetRecipesByItemIdAsync(int itemId, System.Threading.CancellationToken cancellationToken = default)
             {
                 if (itemId == 4551)
