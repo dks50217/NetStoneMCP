@@ -25,9 +25,14 @@ internal sealed class McpActivity
     {
         var name = (context.MatchedPrimitive as McpServerTool)?.ProtocolTool.Name ?? "unknown";
         context.Services?.GetService<ILogger<McpActivity>>()?.LogInformation(
-            "MCP {Method} client={Client} tool={Tool} outcome={Outcome} elapsedMs={ElapsedMs} httpRequests={HttpRequests} cacheHits={CacheHits} cacheMisses={CacheMisses}",
-            "tools/call", Client(context), name, outcome, (long)elapsed.TotalMilliseconds, requests, cacheHits, cacheMisses);
+            "MCP {Method} client={Client} tool={Tool} outcome={Outcome} elapsedMs={ElapsedMs} httpRequests={HttpRequests} cacheHits={CacheHits} cacheMisses={CacheMisses} caller={Caller}",
+            "tools/call", Client(context), name, outcome, (long)elapsed.TotalMilliseconds, requests, cacheHits, cacheMisses, Caller(context));
     }
+
+    // The key name or access:<email> set by ExternalApiKeyMiddleware after it checked the caller; never the key itself.
+    // Calls on the internal port (or over stdio) have no caller.
+    private static string Caller(MessageContext context) =>
+        context.User?.Identity is { IsAuthenticated: true, Name: { Length: > 0 } name } ? name : "internal";
 
     // Client names are self-reported. Use bounded labels, never raw names, arguments, URIs or results.
     private static string Client(MessageContext context)
