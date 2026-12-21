@@ -44,11 +44,11 @@ dotnet run --project src/NetStoneMCP.csproj -- --TransportType=Http
 **Docker (server + Discord bot)**:
 
 ```bash
-cp .env.example .env   # fill in OPENAI_API_KEY, DISCORD_BOT_KEY, MCP_API_KEY
+cp .env.example .env   # configure the keys and add any public host names to AllowedHosts
 docker compose up -d --build
 ```
 
-**Remote access** — Configure an HTTP listener and set `MCP_EXTERNAL_PORT` to its port number to require an API key or a Cloudflare Access (OAuth) login and apply per-user rate limits. See [docs/remote-access.md](./docs/remote-access.md).
+**Remote access** — Add the host names received by the server to `AllowedHosts`. Configure an HTTP listener and set `MCP_EXTERNAL_PORT` to its port number to require an API key or a Cloudflare Access (OAuth) login and apply per-user rate limits. Clients that send an `Origin` also need an entry in `MCP_ALLOWED_ORIGINS`. See [docs/remote-access.md](./docs/remote-access.md).
 
 ## Tools
 
@@ -70,7 +70,10 @@ Transport selection uses command-line arguments first, then environment variable
 | Variable | Default | Description |
 |---|---|---|
 | `TransportType` / `TRANSPORT_TYPE` | `Stdio` | `Stdio`, `Http` (Streamable HTTP), or `SSE` (Streamable HTTP plus legacy SSE) |
+| `AllowedHosts` | `localhost;127.0.0.1;[::1]` | Accepted HTTP Host names, separated by semicolons, without ports |
+| `MCP_ALLOWED_ORIGINS` | *(none)* | Exact HTTP(S) origins separated by semicolons. Requests without an Origin proceed to normal authentication |
 | `MCP_EXTERNAL_PORT` | *(none)* | Public port for remote clients; requires an API key or Cloudflare Access login |
+| `MCP_ALLOW_PUBLIC_INTERNAL_PORTS` | `false` | Allow ports other than `MCP_EXTERNAL_PORT` to bind beyond loopback, unauthenticated. Only for a private network, such as a bot in another container |
 | `MCP_API_KEY` | *(none)* | Single API key for the external port (logged as `owner`) |
 | `MCP_API_KEYS_FILE` | *(none)* | JSON file of named keys ([format](./docs/remote-access.md#api-keys)). With no key or Access settings, the external port returns 503 |
 | `MCP_CF_ACCESS_TEAM_DOMAIN` | *(none)* | Cloudflare Access team domain, e.g. `https://<team>.cloudflareaccess.com` |

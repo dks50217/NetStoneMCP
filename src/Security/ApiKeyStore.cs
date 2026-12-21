@@ -151,11 +151,30 @@ public sealed class ApiKeyStore
 
         try
         {
-            var entries = JsonSerializer.Deserialize<List<Entry>>(File.ReadAllText(_filePath!), JsonOptions) ?? [];
-            keys = entries
-                .Where(e => e.Enabled && !string.IsNullOrEmpty(e.Key))
-                .Select(e => new FileKey(string.IsNullOrWhiteSpace(e.Name) ? "unnamed" : e.Name, Encoding.UTF8.GetBytes(e.Key), e.Expires))
-                .ToArray();
+            var entries = JsonSerializer.Deserialize<List<Entry>>(File.ReadAllText(_filePath!), JsonOptions)
+                ?? throw new JsonException("Expected an array of API keys.");
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { OwnerName, "internal" };
+            var secrets = new HashSet<string>(StringComparer.Ordinal);
+            var enabled = new List<FileKey>();
+            foreach (var entry in entries)
+            {
+                if (entry == null) throw new JsonException("Expected an API key entry.");
+                if (!entry.Enabled) continue;
+
+                // Names identify callers for session ownership, audit logs and rate limits.
+                var name = entry.Name?.Trim();
+                if (string.IsNullOrEmpty(name) || name.Any(char.IsControl) ||
+                    name.StartsWith("access:", StringComparison.OrdinalIgnoreCase) || !names.Add(name))
+                    throw new JsonException("Enabled API key names must be nonempty, unique and not reserved.");
+
+                if (string.IsNullOrWhiteSpace(entry.Key) || entry.Key != entry.Key.Trim() || !secrets.Add(entry.Key))
+                    throw new JsonException("Enabled API keys must be nonempty, unique and have no surrounding whitespace.");
+                var bytes = Encoding.UTF8.GetBytes(entry.Key);
+                if (_ownerKey is { } owner && CryptographicOperations.FixedTimeEquals(bytes, owner.Key))
+                    throw new JsonException("A file key cannot also be the owner key.");
+                enabled.Add(new FileKey(name, bytes, entry.Expires));
+            }
+            keys = enabled.ToArray();
             _logger?.LogInformation("Loaded {Count} enabled API key(s) from {Path}.", keys.Length, _filePath);
             return true;
         }

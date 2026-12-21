@@ -2,13 +2,31 @@
 
 Use `TransportType=Http` for Streamable HTTP. Choose `TransportType=SSE` when an older connector or the sample Discord bot also needs legacy SSE. Both modes accept Streamable HTTP at `/`.
 
-Set `MCP_EXTERNAL_PORT` to the port on which the server receives traffic from your tunnel or reverse proxy. This setting enables authentication and rate limiting on that port. Configure the listener separately using `--urls` or `ASPNETCORE_URLS`. For example, with a tunnel running on the same host and an API key or Cloudflare Access already configured, use the following command.
+## Before upgrading a remote deployment
 
-```sh
-MCP_EXTERNAL_PORT=5001 dotnet run --project src/NetStoneMCP.csproj -- --TransportType=Http --urls http://127.0.0.1:5001
+The default Host list now accepts only loopback names. **Add every host name that reaches the MCP server to `AllowedHosts` before restarting.** For Docker Compose, put the settings in `.env` and recreate the container. Keep the loopback entries for the Discord bot. Check the names in your API key file against the rules below.
+
+```dotenv
+AllowedHosts=localhost;127.0.0.1;[::1];mcp.example.com;login.example.com
+# Only needed for clients that send Origin
+MCP_ALLOWED_ORIGINS=https://app.example.com;http://localhost:6274
 ```
 
-Expose only the protected port. Other ports stay unauthenticated, so keep them internal. Use `https://<your-host>/` for Streamable HTTP or `https://<your-host>/sse` for legacy SSE in SSE mode.
+- `AllowedHosts` checks the HTTP `Host` received by ASP.NET Core on every listener. If Cloudflare Tunnel or a reverse proxy rewrites it, list the actual forwarded host and validate the public host at the proxy. Omit schemes and ports. Wildcards and unspecified addresses such as `0.0.0.0` are invalid. Unlisted hosts receive HTTP 400.
+- `MCP_ALLOWED_ORIGINS` checks the requesting application's scheme, host and port on Streamable HTTP and legacy SSE. Use exact origins with no paths, trailing slashes or wildcards. Missing headers are allowed. Present but invalid, repeated or unlisted origins receive HTTP 403, including when the list is empty. This check does not enable browser CORS or grant access. OAuth callback URLs and client names do not determine the origin.
+- Both lists are read at startup. Stdio ignores these HTTP settings.
+
+## Listener and authentication
+
+Set `MCP_EXTERNAL_PORT` to the local port on which the server receives traffic from your tunnel or reverse proxy. This setting enables authentication and rate limiting on that port. Configure the listener separately using `--urls` or `ASPNETCORE_URLS`. Startup fails if the setting is present but empty, outside 1–65535, malformed or missing from the bound listeners. Omitting the setting keeps local mode without authentication or rate limiting.
+
+For a tunnel running on the same host, with an API key or Cloudflare Access already configured, use the following command.
+
+```sh
+AllowedHosts='localhost;127.0.0.1;[::1];mcp.example.com' MCP_EXTERNAL_PORT=5001 dotnet run --project src/NetStoneMCP.csproj -- --TransportType=Http --urls http://127.0.0.1:5001
+```
+
+Expose only the protected port. When `MCP_EXTERNAL_PORT` is configured, other ports are unauthenticated and must bind to loopback. The Docker setup binds the Discord bot listener to `127.0.0.1:5000` and publishes port 5001. If the bot runs in another container and must reach an internal port over the container network, set `MCP_ALLOW_PUBLIC_INTERNAL_PORTS=true`. Startup then logs a warning for each such port instead of failing. Don't publish those ports to the host or LAN, and add the host name the bot uses (for example the container name) to `AllowedHosts`. Use `https://<your-host>/` for Streamable HTTP or `https://<your-host>/sse` for legacy SSE in SSE mode.
 
 ## API keys
 
@@ -24,9 +42,11 @@ Clients send `Authorization: Bearer <key>` or `X-API-Key: <key>`.
 ]
 ```
 
-To change the file without anyone reading a half-written copy, write a new file next to it and rename it over the old one.
+Enabled entries require unique, nonempty names. Names are trimmed and compared case-insensitively for uniqueness. Control characters, `owner`, `internal` and the `access:` prefix are reserved. Each enabled key must be unique, distinct from the owner key and free of surrounding whitespace. Disable the old entry when rotating a key under the same name. Keep each name assigned to the same person, since the name identifies the caller for sessions and rate limits.
 
-Generate a key with `openssl rand -hex 32`. Requests and tool calls are logged with the key's name (`caller=alice`, or `caller=access:<email>` for Cloudflare Access logins), never the key itself. An MCP session belongs to the key or login that opened it and can't be continued with another one.
+An invalid entry rejects the whole update. **Previously loaded keys remain active until a valid update is loaded** or the file is removed. On the first load an invalid file supplies no keys. To change the file atomically, write a new file next to it and rename it over the old one.
+
+Generate a key with `openssl rand -hex 32`. Requests and tool calls are logged with the key's name (`caller=alice`, or `caller=access:<email>` for Cloudflare Access logins), never the key itself. Access logins need a nonempty email or subject. An MCP session belongs to the caller identity that opened it.
 
 When running in Docker, mount the folder that holds the file (for example `./config:/config:ro`) rather than the file itself: many editors replace the file on save, and a single-file bind mount would keep pointing at the old one.
 

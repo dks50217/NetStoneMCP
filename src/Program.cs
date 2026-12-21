@@ -122,11 +122,11 @@ if (builder is HostApplicationBuilder stdioBuilder)
 
 // Optional public port for remote connectors (Meta Muse, Claude custom connectors).
 // Requests on this port need a key (MCP_API_KEY or one from MCP_API_KEYS_FILE) or a Cloudflare Access login, and are rate limited per key/user;
-// all other ports keep the original, unauthenticated and unlimited behavior.
-var hasExternalPort = int.TryParse(builder.Configuration["MCP_EXTERNAL_PORT"], out var externalPort);
-if (hasExternalPort)
+// Only loopback listeners may use another port without authentication or limits.
+var policy = new HttpAccessPolicy(builder.Configuration, builder.Services);
+var perMinute = int.TryParse(builder.Configuration["MCP_RATE_LIMIT_PER_MINUTE"], out var limit) && limit > 0 ? limit : 60;
+if (policy.ExternalPort.HasValue)
 {
-    var perMinute = int.TryParse(builder.Configuration["MCP_RATE_LIMIT_PER_MINUTE"], out var limit) && limit > 0 ? limit : 60;
     builder.Services.AddRateLimiter(options =>
     {
         options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -138,8 +138,9 @@ if (hasExternalPort)
 }
 
 var app = ((WebApplicationBuilder)builder).Build();
+app.Use(policy.ValidateOriginAsync);
 
-if (hasExternalPort)
+if (policy.ExternalPort is int externalPort)
 {
     var keys = new ApiKeyStore(
         builder.Configuration["MCP_API_KEY"],
@@ -149,8 +150,22 @@ if (hasExternalPort)
         builder.Configuration["MCP_CF_ACCESS_TEAM_DOMAIN"],
         builder.Configuration["MCP_CF_ACCESS_AUD"],
         app.Services.GetRequiredService<ILogger<CloudflareAccessValidator>>());
+    // Do not serve any listener until the external port has been verified.
+    app.Use((HttpContext context, RequestDelegate next) =>
+    {
+        if (app.Lifetime.ApplicationStarted.IsCancellationRequested) return next(context);
+        context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+        return Task.CompletedTask;
+    });
     app.UseMiddleware<ExternalApiKeyMiddleware>(externalPort, keys, access);
     app.UseRateLimiter(); // after the key check, so it can partition by key name
+    app.Lifetime.ApplicationStarted.Register(() => app.Logger.LogInformation(
+        "External MCP port {Port} requires authentication. API keys configured={Keys}, Cloudflare Access configured={Access}, requests/minute={Limit}.",
+        externalPort, keys.IsConfigured, access.IsConfigured, perMinute));
+}
+else
+{
+    app.Logger.LogInformation("MCP_EXTERNAL_PORT is unset. HTTP authentication and rate limiting are disabled.");
 }
 
 app.MapMcp();
