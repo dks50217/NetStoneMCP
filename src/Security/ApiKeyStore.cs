@@ -75,7 +75,13 @@ public sealed class ApiKeyStore
         {
             if (CryptographicOperations.FixedTimeEquals(provided, entry.Key))
             {
-                return entry.Expires is { } expires && now >= expires ? null : entry.Name;
+                if (entry.Expires is { } expires && now >= expires)
+                {
+                    // ponytail: logs on every rejected request; dedupe per key if a stale client floods the log.
+                    _logger?.LogWarning("Rejected API key {KeyName}: expired at {Expires:o}.", entry.Name, expires);
+                    return null;
+                }
+                return entry.Name;
             }
         }
 
