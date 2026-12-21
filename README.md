@@ -73,6 +73,7 @@ Transport selection uses command-line arguments first, then environment variable
 | `AllowedHosts` | `localhost;127.0.0.1;[::1]` | Accepted HTTP Host names, separated by semicolons, without ports |
 | `MCP_ALLOWED_ORIGINS` | *(none)* | Exact HTTP(S) origins separated by semicolons. Requests without an Origin proceed to normal authentication |
 | `MCP_EXTERNAL_PORT` | *(none)* | Public port for remote clients; requires an API key or Cloudflare Access login |
+| `MCP_ALLOW_PUBLIC_INTERNAL_PORTS` | `false` | Allow ports other than `MCP_EXTERNAL_PORT` to bind beyond loopback, unauthenticated. Only for a private network, such as a bot in another container |
 | `MCP_API_KEY` | *(none)* | Single API key for the external port (logged as `owner`) |
 | `MCP_API_KEYS_FILE` | *(none)* | JSON file of named keys ([format](./docs/remote-access.md#api-keys)). With no key or Access settings, the external port returns 503 |
 | `MCP_CF_ACCESS_TEAM_DOMAIN` | *(none)* | Cloudflare Access team domain, e.g. `https://<team>.cloudflareaccess.com` |

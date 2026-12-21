@@ -34,7 +34,7 @@ public class TransportSecurityTests
 
     private static WebApplicationFactory<Program> Create(string transport = "Http", string? file = null,
         string port = "5001", string origins = Allowed, string hosts = "localhost;mcp.example.test",
-        string urls = "http://127.0.0.1:5001") =>
+        string urls = "http://127.0.0.1:5001", bool allowPublicInternal = false) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(b => b
             .UseSetting("TransportType", transport)
             .UseSetting("urls", urls)
@@ -43,6 +43,7 @@ public class TransportSecurityTests
             .UseSetting("MCP_EXTERNAL_PORT", port)
             .UseSetting("MCP_API_KEY", "test-owner")
             .UseSetting("MCP_API_KEYS_FILE", file ?? "")
+            .UseSetting("MCP_ALLOW_PUBLIC_INTERNAL_PORTS", allowPublicInternal ? "true" : "false")
             .ConfigureTestServices(s => s.AddSingleton<IStartupFilter, ExternalPort>()));
 
     private static HttpRequestMessage Post(string payload, string? key = "test-owner", string? session = null)
@@ -222,6 +223,18 @@ public class TransportSecurityTests
         using var swapped = Create(port: "5000", urls: urls);
         var error = Assert.Catch<InvalidOperationException>(() => swapped.CreateClient());
         StringAssert.Contains("MCP_EXTERNAL_PORT", error!.Message);
+    }
+
+    [Test]
+    public void PublicInternalPort_StartsOnlyWithOptIn()
+    {
+        const string urls = "http://0.0.0.0:5000;http://0.0.0.0:5001";
+        using var blocked = Create(urls: urls);
+        var error = Assert.Catch<InvalidOperationException>(() => blocked.CreateClient());
+        StringAssert.Contains("MCP_ALLOW_PUBLIC_INTERNAL_PORTS", error!.Message);
+
+        using var allowed = Create(urls: urls, allowPublicInternal: true);
+        using var client = allowed.CreateClient();
     }
 
     [TestCase("https://example.test/path", "localhost", "MCP_ALLOWED_ORIGINS")]

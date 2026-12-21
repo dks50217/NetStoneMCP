@@ -26,7 +26,7 @@ For a tunnel running on the same host, with an API key or Cloudflare Access alre
 AllowedHosts='localhost;127.0.0.1;[::1];mcp.example.com' MCP_EXTERNAL_PORT=5001 dotnet run --project src/NetStoneMCP.csproj -- --TransportType=Http --urls http://127.0.0.1:5001
 ```
 
-Expose only the protected port. When `MCP_EXTERNAL_PORT` is configured, other ports are unauthenticated and must bind to loopback. The Docker setup binds the Discord bot listener to `127.0.0.1:5000` and publishes port 5001. Use `https://<your-host>/` for Streamable HTTP or `https://<your-host>/sse` for legacy SSE in SSE mode.
+Expose only the protected port. When `MCP_EXTERNAL_PORT` is configured, other ports are unauthenticated and must bind to loopback. The Docker setup binds the Discord bot listener to `127.0.0.1:5000` and publishes port 5001. If the bot runs in another container and must reach an internal port over the container network, set `MCP_ALLOW_PUBLIC_INTERNAL_PORTS=true`. Startup then logs a warning for each such port instead of failing. Don't publish those ports to the host or LAN, and add the host name the bot uses (for example the container name) to `AllowedHosts`. Use `https://<your-host>/` for Streamable HTTP or `https://<your-host>/sse` for legacy SSE in SSE mode.
 
 ## API keys
 

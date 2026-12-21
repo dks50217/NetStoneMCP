@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace NetStoneMCP.Security;
 
@@ -20,7 +21,10 @@ internal sealed class HttpAccessPolicy
             if (!int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out var port) || port is < 1 or > 65535)
                 throw new InvalidOperationException("MCP_EXTERNAL_PORT must be a port number from 1 to 65535.");
             ExternalPort = port;
-            services.AddHostedService(sp => new ExternalListenerCheck(port, sp.GetRequiredService<IServer>()));
+            // Opt-in for deployments where an unauthenticated port must be reachable from other containers (e.g. a bot in a separate container).
+            var allowPublicInternal = config.GetValue<bool>("MCP_ALLOW_PUBLIC_INTERNAL_PORTS");
+            services.AddHostedService(sp => new ExternalListenerCheck(port, allowPublicInternal, sp.GetRequiredService<IServer>(),
+                sp.GetRequiredService<ILogger<ExternalListenerCheck>>()));
         }
 
         // The container can run from a directory without appsettings.json.

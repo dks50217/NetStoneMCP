@@ -3,12 +3,13 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 namespace NetStoneMCP.Security;
 
 // Check the actual bound addresses after Kestrel starts and before ApplicationStarted.
 // This also covers HTTP_PORTS and Kestrel endpoints that override --urls.
-internal sealed class ExternalListenerCheck(int port, IServer server) : IHostedLifecycleService
+internal sealed class ExternalListenerCheck(int port, bool allowPublicInternal, IServer server, ILogger<ExternalListenerCheck> logger) : IHostedLifecycleService
 {
     public Task StartedAsync(CancellationToken cancellationToken)
     {
@@ -22,8 +23,13 @@ internal sealed class ExternalListenerCheck(int port, IServer server) : IHostedL
         {
             if (binding.Port == port || binding.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase)) continue;
             if (IPAddress.TryParse(binding.Host, out var ip) && IPAddress.IsLoopback(ip)) continue;
+            if (allowPublicInternal)
+            {
+                logger.LogWarning("HTTP port {Port} is reachable beyond loopback without authentication (MCP_ALLOW_PUBLIC_INTERNAL_PORTS=true).", binding.Port);
+                continue;
+            }
             throw new InvalidOperationException(
-                $"HTTP port {binding.Port} must bind to loopback or match MCP_EXTERNAL_PORT={port}.");
+                $"HTTP port {binding.Port} must bind to loopback or match MCP_EXTERNAL_PORT={port}. Set MCP_ALLOW_PUBLIC_INTERNAL_PORTS=true to allow it.");
         }
         return Task.CompletedTask;
     }
