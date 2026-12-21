@@ -8,17 +8,30 @@ namespace NetStoneMCP.Security;
 /// <summary>
 /// API keys for the external port: an optional single key (MCP_API_KEY, named "owner")
 /// plus an optional JSON file (MCP_API_KEYS_FILE) that is re-read whenever it changes on disk.
-/// File format: [ { "name": "alice", "key": "...", "enabled": true } ]
+/// File format: [ { "name": "alice", "key": "...", "enabled": true, "expires": "2027-03-31T00:00:00+08:00" } ]
 /// </summary>
 public sealed class ApiKeyStore
 {
     public const string OwnerName = "owner";
+
+    // After a failed read, try again this soon even if the file's timestamp and size look unchanged.
+    public static readonly TimeSpan RetryAfterFailedRead = TimeSpan.FromSeconds(2);
 
     private sealed class Entry
     {
         public string Name { get; init; } = string.Empty;
         public string Key { get; init; } = string.Empty;
         public bool Enabled { get; init; } = true;
+        public DateTimeOffset? Expires { get; init; }
+    }
+
+    private sealed record FileKey(string Name, byte[] Key, DateTimeOffset? Expires);
+
+    // Timestamp alone can miss a change on file systems with coarse timestamps (SMB/NAS), so compare the size too.
+    private sealed record FileState(DateTime WriteTime, long Length)
+    {
+        public static readonly FileState Missing = new(DateTime.MinValue, -1);
+        public static readonly FileState NotLoaded = new(DateTime.MinValue, -2);
     }
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
@@ -30,21 +43,24 @@ public sealed class ApiKeyStore
     private readonly (string Name, byte[] Key)? _ownerKey;
     private readonly string? _filePath;
     private readonly ILogger? _logger;
+    private readonly TimeProvider _time;
     private readonly Lock _lock = new();
-    private DateTime _loadedWriteTime = DateTime.MinValue;
-    private (string Name, byte[] Key)[] _fileKeys = [];
+    private FileState _loadedState = FileState.NotLoaded;
+    private long _retryAtTicks; // 0 when the last read succeeded
+    private FileKey[] _fileKeys = [];
 
-    public ApiKeyStore(string? ownerKey, string? filePath, ILogger? logger = null)
+    public ApiKeyStore(string? ownerKey, string? filePath, ILogger? logger = null, TimeProvider? timeProvider = null)
     {
         _ownerKey = string.IsNullOrEmpty(ownerKey) ? null : (OwnerName, Encoding.UTF8.GetBytes(ownerKey));
         _filePath = string.IsNullOrWhiteSpace(filePath) ? null : filePath;
         _logger = logger;
+        _time = timeProvider ?? TimeProvider.System;
     }
 
     /// <summary>False when neither MCP_API_KEY nor MCP_API_KEYS_FILE is set: the external port then rejects everything.</summary>
     public bool IsConfigured => _ownerKey is not null || _filePath is not null;
 
-    /// <summary>Returns the name of the enabled key matching <paramref name="providedKey"/>, or null.</summary>
+    /// <summary>Returns the name of the enabled, unexpired key matching <paramref name="providedKey"/>, or null.</summary>
     public string? FindName(string providedKey)
     {
         var provided = Encoding.UTF8.GetBytes(providedKey);
@@ -54,11 +70,18 @@ public sealed class ApiKeyStore
             return owner.Name;
         }
 
-        foreach (var (name, key) in FileKeys())
+        var now = _time.GetUtcNow();
+        foreach (var entry in FileKeys(now))
         {
-            if (CryptographicOperations.FixedTimeEquals(provided, key))
+            if (CryptographicOperations.FixedTimeEquals(provided, entry.Key))
             {
-                return name;
+                if (entry.Expires is { } expires && now >= expires)
+                {
+                    // ponytail: logs on every rejected request; dedupe per key if a stale client floods the log.
+                    _logger?.LogWarning("Rejected API key {KeyName}: expired at {Expires:o}.", entry.Name, expires);
+                    return null;
+                }
+                return entry.Name;
             }
         }
 
@@ -66,53 +89,85 @@ public sealed class ApiKeyStore
     }
 
     // ponytail: stat the file on every request instead of a FileSystemWatcher; watchers are unreliable on NAS/bind mounts.
-    private (string Name, byte[] Key)[] FileKeys()
+    private FileKey[] FileKeys(DateTimeOffset now)
     {
         if (_filePath is null)
         {
             return [];
         }
 
-        var writeTime = File.Exists(_filePath) ? File.GetLastWriteTimeUtc(_filePath) : DateTime.MinValue;
-        if (writeTime == _loadedWriteTime)
+        var state = CurrentState(_filePath);
+        if (!NeedsReload(state, now))
         {
             return _fileKeys;
         }
 
         lock (_lock)
         {
-            if (writeTime != _loadedWriteTime)
+            if (NeedsReload(state, now))
             {
-                _fileKeys = Load(writeTime);
-                _loadedWriteTime = writeTime;
+                var failedBefore = Volatile.Read(ref _retryAtTicks) != 0 && state == _loadedState;
+                if (TryLoad(state, logFailure: !failedBefore, out var keys))
+                {
+                    _fileKeys = keys;
+                    Volatile.Write(ref _retryAtTicks, 0);
+                }
+                else
+                {
+                    // Keep the previous keys, but don't trust this state: the read may have caught a save in progress,
+                    // and the finished save can keep the same timestamp and size. Without a retry, a revocation could be missed.
+                    Volatile.Write(ref _retryAtTicks, (now + RetryAfterFailedRead).UtcTicks);
+                }
+                _loadedState = state;
             }
             return _fileKeys;
         }
     }
 
-    private (string Name, byte[] Key)[] Load(DateTime writeTime)
+    private bool NeedsReload(FileState state, DateTimeOffset now)
     {
-        if (writeTime == DateTime.MinValue)
+        if (state != _loadedState)
+        {
+            return true;
+        }
+        var retryAt = Volatile.Read(ref _retryAtTicks);
+        return retryAt != 0 && now.UtcTicks >= retryAt;
+    }
+
+    private static FileState CurrentState(string path)
+    {
+        var info = new FileInfo(path);
+        return info.Exists ? new FileState(info.LastWriteTimeUtc, info.Length) : FileState.Missing;
+    }
+
+    private bool TryLoad(FileState state, bool logFailure, out FileKey[] keys)
+    {
+        if (state == FileState.Missing)
         {
             _logger?.LogWarning("API key file {Path} not found; only MCP_API_KEY is accepted.", _filePath);
-            return [];
+            keys = [];
+            return true;
         }
 
         try
         {
             var entries = JsonSerializer.Deserialize<List<Entry>>(File.ReadAllText(_filePath!), JsonOptions) ?? [];
-            var keys = entries
+            keys = entries
                 .Where(e => e.Enabled && !string.IsNullOrEmpty(e.Key))
-                .Select(e => (string.IsNullOrWhiteSpace(e.Name) ? "unnamed" : e.Name, Encoding.UTF8.GetBytes(e.Key)))
+                .Select(e => new FileKey(string.IsNullOrWhiteSpace(e.Name) ? "unnamed" : e.Name, Encoding.UTF8.GetBytes(e.Key), e.Expires))
                 .ToArray();
             _logger?.LogInformation("Loaded {Count} enabled API key(s) from {Path}.", keys.Length, _filePath);
-            return keys;
+            return true;
         }
         catch (Exception ex) when (ex is JsonException or IOException)
         {
             // Keep the previous keys so a half-saved or mistyped file doesn't lock everyone out.
-            _logger?.LogError(ex, "Could not read API key file {Path}; keeping the previously loaded keys.", _filePath);
-            return _fileKeys;
+            if (logFailure)
+            {
+                _logger?.LogError(ex, "Could not read API key file {Path}; keeping the previously loaded keys.", _filePath);
+            }
+            keys = [];
+            return false;
         }
     }
 }

@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 
@@ -6,11 +7,13 @@ namespace NetStoneMCP.Security;
 /// <summary>
 /// Requires an API key, or a valid Cloudflare Access JWT, on requests that arrive on the external (public) port.
 /// Requests on any other port (e.g. the internal port used by the Discord bot) pass through unchanged.
-/// On success the key's name is stored in <see cref="HttpContext.Items"/> under <see cref="KeyNameItem"/> (used for per-key rate limiting).
+/// On success the key's name is stored in <see cref="HttpContext.Items"/> under <see cref="KeyNameItem"/> (used for per-key rate limiting)
+/// and set as <see cref="HttpContext.User"/>, so tool-call logs name the caller and an MCP session can't be reused with another key.
 /// </summary>
 public sealed class ExternalApiKeyMiddleware
 {
     public const string KeyNameItem = "McpApiKeyName";
+    public const string AuthenticationType = "NetStoneMCP.External";
 
     private readonly RequestDelegate _next;
     private readonly int _externalPort;
@@ -65,6 +68,8 @@ public sealed class ExternalApiKeyMiddleware
         }
 
         context.Items[KeyNameItem] = keyName;
+        context.User = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.NameIdentifier, keyName), new Claim(ClaimTypes.Name, keyName)], AuthenticationType));
         _logger.LogInformation("External MCP request by key {KeyName}: {Method} {Path}", keyName, context.Request.Method, context.Request.Path);
         await _next(context);
     }
