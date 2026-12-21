@@ -44,6 +44,20 @@ public class CloudflareAccessValidatorTests
         new(Team, Aud, fetchJwks: _ => { onFetch?.Invoke(); return Task.FromResult(jwks()); });
 
     [Test]
+    public void CallerLabels_CorrelateWithoutExposingEmail()
+    {
+        var labels = new CallerLabels();
+        const string alice = "access:alice@example.com";
+        var label = labels.Format(alice);
+        StringAssert.StartsWith("access:", label);
+        StringAssert.DoesNotContain("alice", label);
+        Assert.AreEqual(label, labels.Format(alice));
+        Assert.AreNotEqual(label, labels.Format("access:bob@example.com"));
+        Assert.AreNotEqual(label, new CallerLabels().Format(alice));
+        Assert.AreEqual(alice, new CallerLabels(true).Format(alice));
+    }
+
+    [Test]
     public async Task ValidToken_ReturnsEmail()
     {
         var key = NewKey("k1");

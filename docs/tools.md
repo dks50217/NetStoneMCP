@@ -51,6 +51,10 @@ For collectables and achievements, an omitted or blank `name` defaults to count 
 
 An empty search result means the query succeeded with no matches. API failures and timeouts return `isError: true`. If the upstream service sends a `Retry-After` header with HTTP 429, the error includes the suggested delay.
 
+Tool schemas publish `maxLength` in Unicode code points. Character IDs allow 20, patch numbers 32, character names and locations 64, FC and linkshell names, ranks and post IDs 128, and other search text 256. Market batches accept up to 100 items with 256 characters each. The server checks lengths before contacting an upstream service.
+
+When all tool slots are occupied, the server returns `isError: true` with a suggested retry delay. See [resource limits](./remote-access.md#resource-limits) for configuration.
+
 - `get_craft_profit` reports `isPartial`, `warnings`, `failedRecipeLookups` and `unpricedItems`. A missing ingredient price rules out that crafting path. When no complete cost is available, the response omits unit cost, profit and margin. A missing sale price also leaves profit and margin unknown.
 - `get_market_arbitrage` keeps the `structuredContent.result` array and adds `isPartial`, `warnings` and `missingItemIds`. An empty partial result only covers the items that could be compared. If no requested item has comparable data, the tool returns an error.
 
@@ -86,10 +90,11 @@ Set `McpCache__MaxEntries` to change the default limit of 4096 entries. A list c
 Filter information-level logs by `NetStoneMCP.McpActivity`. For example, a recipe request with both the ID and recipe cached can produce this entry.
 
 ```text
-MCP tools/call client=muse tool=get_item_recipes outcome=ok elapsedMs=2 httpRequests=0 cacheHits=2 cacheMisses=0
+MCP tools/call client=muse tool=get_item_recipes outcome=ok elapsedMs=2 httpRequests=0 cacheHits=2 cacheMisses=0 caller=key:82DE44BC0327F1AE
 ```
 
-- Tool calls report `ok`, `error`, `timeout` or `cancelled`. The HTTP count covers the registered HTTP clients subject to the per-call budget. NetStone and Octokit are excluded.
+- Tool calls report `ok`, `error`, `busy`, `timeout` or `cancelled`. The HTTP count covers the registered HTTP clients subject to the per-call budget. NetStone and Octokit are excluded.
+- External [caller labels](./remote-access.md#caller-privacy) are pseudonymous by default. Local calls show `caller=internal`. The server suppresses routine SDK request diagnostics and HTTP client URL logging. Service errors record the operation and error type.
 - `cacheHits` and `cacheMisses` count lookups, including individual batch entries. Joining an ongoing lookup counts as a miss. Only the initiating call counts the shared HTTP request.
 - The server also records incoming `server/discover`, `tools/list`, `resources/list`, `resources/templates/list`, `resources/read`, `prompts/list` and `prompts/get` requests. An entry indicates an attempt. Clients may skip discovery for capabilities the server does not advertise, so missing entries cannot establish lack of support.
 - Labels such as `muse`, `claude-duet` and `claude` are derived from self-reported client names. A generic Claude name cannot identify Duet. These activity entries omit raw client names, arguments, URIs and results. Other SDK and application log categories have their own settings.

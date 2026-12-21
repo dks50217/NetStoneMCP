@@ -85,7 +85,7 @@ namespace NetStoneMCP.Services
             }
             catch (Exception ex) when (UpstreamException.ShouldWrap(ex, cancellationToken))
             {
-                _logger?.LogError(ex, "Error fetching latest FFXIV versions from Thaliak");
+                _logger?.LogError("Error fetching latest FFXIV versions ({ErrorType}).", ex.GetType().Name);
                 throw new UpstreamException("Thaliak", ex);
             }
         }

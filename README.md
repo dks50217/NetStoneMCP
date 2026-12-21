@@ -74,11 +74,15 @@ Transport selection uses command-line arguments first, then environment variable
 | `MCP_ALLOWED_ORIGINS` | *(none)* | Exact HTTP(S) origins separated by semicolons. Requests without an Origin proceed to normal authentication |
 | `MCP_EXTERNAL_PORT` | *(none)* | Public port for remote clients; requires an API key or Cloudflare Access login |
 | `MCP_ALLOW_PUBLIC_INTERNAL_PORTS` | `false` | Allow ports other than `MCP_EXTERNAL_PORT` to bind beyond loopback, unauthenticated. Only for a private network, such as a bot in another container |
-| `MCP_API_KEY` | *(none)* | Single API key for the external port (logged as `owner`) |
+| `MCP_API_KEY` | *(none)* | Single API key for the external port (identity `owner`) |
 | `MCP_API_KEYS_FILE` | *(none)* | JSON file of named keys ([format](./docs/remote-access.md#api-keys)). With no key or Access settings, the external port returns 503 |
 | `MCP_CF_ACCESS_TEAM_DOMAIN` | *(none)* | Cloudflare Access team domain, e.g. `https://<team>.cloudflareaccess.com` |
 | `MCP_CF_ACCESS_AUD` | *(none)* | Application Audience (AUD) tag of the Access application |
-| `MCP_RATE_LIMIT_PER_MINUTE` | `60` | Requests per minute per key or user on the external port; over the limit returns 429 |
+| `MCP_RATE_LIMIT_PER_MINUTE` | `60` | Requests per minute per external caller. Excess requests receive 429 and `Retry-After` |
+| `MCP_MAX_CONCURRENT_TOOLS` | `20` | Maximum active tool calls per server process across all sessions |
+| `MCP_MAX_CONCURRENT_TOOLS_PER_USER` | `5` | Maximum active tool calls per authenticated identity |
+| `MCP_MAX_REQUEST_BODY_BYTES` | `262144` | HTTP request body limit in bytes (256 KiB), including legacy SSE messages |
+| `MCP_LOG_CALLER_NAMES` | `false` | Set to `true` to include API key names and Cloudflare email addresses or subjects in audit logs |
 | `MCP_TOOL_TIMEOUT_SECONDS` | `30` | Overall timeout per tool call, in seconds (1–3600). Applies to all transports. |
 | `McpCache__*` | see [docs](./docs/tools.md#tool-cache) | Cache size and per-data lifetimes |
 | `NETSTONE_SSE_URL` | `http://localhost:5000/sse` | SSE endpoint used by the sample clients |

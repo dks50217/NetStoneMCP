@@ -44,7 +44,6 @@ namespace NetStoneMCP.Services
         private async Task<IEnumerable<StoreCategory>?> LoadStoreCategories(CancellationToken cancellationToken)
         {
             var requestUri = $"{_endPoint}/categories?lang={CurrentCulture}";
-            _logger.LogInformation("Calling GetStoreCategories with URI: {RequestUri}", requestUri);
 
             try
             {
@@ -63,7 +62,7 @@ namespace NetStoneMCP.Services
             }
             catch (Exception ex) when (UpstreamException.ShouldWrap(ex, cancellationToken))
             {
-                _logger.LogError(ex, "Exception occurred in GetStoreCategories.");
+                _logger.LogError("Exception occurred in GetStoreCategories ({ErrorType}).", ex.GetType().Name);
                 throw new UpstreamException("FFXIV Online Store", ex);
             }
         }
@@ -82,7 +81,7 @@ namespace NetStoneMCP.Services
 
             if (category == null)
             {
-                _logger.LogWarning("Store category '{CategoryName}' not found.", name);
+                _logger.LogWarning("Store category not found.");
                 return null;
             }
 
@@ -107,7 +106,7 @@ namespace NetStoneMCP.Services
             }
             catch (Exception ex) when (UpstreamException.ShouldWrap(ex, cancellationToken))
             {
-                _logger.LogError(ex, "Failed to fetch store products.");
+                _logger.LogError("Failed to fetch store products ({ErrorType}).", ex.GetType().Name);
                 throw new UpstreamException("FFXIV Online Store", ex);
             }
         }

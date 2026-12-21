@@ -1,14 +1,17 @@
 using System.Text.Encodings.Web;
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using ModelContextProtocol.AspNetCore;
+using ModelContextProtocol.Server;
 using NetStoneMCP;
 using NetStoneMCP.Security;
 using NetStoneMCP.Services;
@@ -24,6 +27,11 @@ else if (OperatingSystem.IsWindows() && builder.Configuration["Logging:EventLog:
     // Event Log writes can fail under an unprivileged account and mask tool errors.
     builder.Logging.AddFilter<Microsoft.Extensions.Logging.EventLog.EventLogLoggerProvider>(null, LogLevel.None);
 
+// Framework request and tool diagnostics can contain URLs, client names and exception text.
+// McpActivity and the service loggers provide the corresponding sanitized events.
+builder.Logging.AddFilter("ModelContextProtocol", LogLevel.Critical);
+builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
+builder.Logging.AddFilter("Microsoft.AspNetCore.Routing", LogLevel.Warning);
 builder.Logging.AddConsole(consoleLogOptions =>
 {
     // stdout is reserved for JSON-RPC, even when trace logging is enabled.
@@ -32,6 +40,15 @@ builder.Logging.AddConsole(consoleLogOptions =>
 
 var timeout = int.TryParse(builder.Configuration["MCP_TOOL_TIMEOUT_SECONDS"], out var seconds) && seconds is > 0 and <= 3600
     ? TimeSpan.FromSeconds(seconds) : TimeSpan.FromSeconds(30);
+int ReadLimit(string name, int fallback)
+{
+    if (builder.Configuration[name] is not string raw) return fallback;
+    if (int.TryParse(raw, out var value) && value > 0) return value;
+    throw new InvalidOperationException($"{name} must be a positive integer.");
+}
+
+var concurrency = new ToolConcurrency(ReadLimit("MCP_MAX_CONCURRENT_TOOLS", 20),
+    ReadLimit("MCP_MAX_CONCURRENT_TOOLS_PER_USER", 5));
 var mcpBuilder = builder.Services.AddMcpServer(options =>
 {
     options.ServerInstructions = """
@@ -45,9 +62,11 @@ var mcpBuilder = builder.Services.AddMcpServer(options =>
         """;
 })
     .WithMessageFilters(filters => filters.AddIncomingFilter(McpActivity.ObserveRequests))
-    .WithRequestFilters(filters => filters.AddCallToolFilter(ToolCallPolicy.WithTimeout(timeout)));
+    .WithRequestFilters(filters => filters.AddCallToolFilter(ToolCallPolicy.Apply(timeout, concurrency)));
 builder.Services.ConfigureHttpClientDefaults(client =>
-    client.AddHttpMessageHandler(() => new ToolCallPolicy.RequestLimitHandler()));
+    client.RemoveAllLoggers().AddHttpMessageHandler(() => new ToolCallPolicy.RequestLimitHandler()));
+var callerLabels = builder.Configuration.GetValue<bool>("MCP_LOG_CALLER_NAMES") ? new CallerLabels(true) : CallerLabels.Masked;
+builder.Services.AddSingleton(callerLabels);
 
 if (transport == TransportMode.Stdio)
 {
@@ -74,6 +93,7 @@ mcpBuilder.WithToolsFromAssembly(serializerOptions: new JsonSerializerOptions(Mo
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
 });
 
+builder.Services.PostConfigure<McpServerOptions>(ToolInputLimits.ApplySchemas);
 builder.Services.AddSingleton(builder.Configuration.GetSection("McpCache").Get<ToolCacheSettings>() ?? new());
 builder.Services.AddSingleton<ToolCache>();
 
@@ -122,14 +142,23 @@ if (builder is HostApplicationBuilder stdioBuilder)
 
 // Optional public port for remote connectors (Meta Muse, Claude custom connectors).
 // Requests on this port need a key (MCP_API_KEY or one from MCP_API_KEYS_FILE) or a Cloudflare Access login, and are rate limited per key/user;
-// Only loopback listeners may use another port without authentication or limits.
+// Other listeners are internal. Tool concurrency and HTTP body limits still apply.
 var policy = new HttpAccessPolicy(builder.Configuration, builder.Services);
+var maxBody = ReadLimit("MCP_MAX_REQUEST_BODY_BYTES", 256 * 1024);
+builder.Services.PostConfigure<KestrelServerOptions>(options =>
+    options.Limits.MaxRequestBodySize = Math.Min(options.Limits.MaxRequestBodySize ?? long.MaxValue, maxBody));
 var perMinute = int.TryParse(builder.Configuration["MCP_RATE_LIMIT_PER_MINUTE"], out var limit) && limit > 0 ? limit : 60;
 if (policy.ExternalPort.HasValue)
 {
     builder.Services.AddRateLimiter(options =>
     {
         options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+        options.OnRejected = (rejection, _) =>
+        {
+            if (rejection.Lease.TryGetMetadata(MetadataName.RetryAfter, out var delay))
+                rejection.HttpContext.Response.Headers.RetryAfter = Math.Max(1, Math.Ceiling(delay.TotalSeconds)).ToString(CultureInfo.InvariantCulture);
+            return ValueTask.CompletedTask;
+        };
         options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
             context.Items[ExternalApiKeyMiddleware.KeyNameItem] is string keyName
                 ? RateLimitPartition.GetFixedWindowLimiter(keyName, _ => new FixedWindowRateLimiterOptions { PermitLimit = perMinute, Window = TimeSpan.FromMinutes(1) })
@@ -145,7 +174,7 @@ if (policy.ExternalPort is int externalPort)
     var keys = new ApiKeyStore(
         builder.Configuration["MCP_API_KEY"],
         builder.Configuration["MCP_API_KEYS_FILE"],
-        app.Services.GetRequiredService<ILogger<ApiKeyStore>>());
+        app.Services.GetRequiredService<ILogger<ApiKeyStore>>(), labels: callerLabels);
     var access = new CloudflareAccessValidator(
         builder.Configuration["MCP_CF_ACCESS_TEAM_DOMAIN"],
         builder.Configuration["MCP_CF_ACCESS_AUD"],
@@ -168,6 +197,13 @@ else
     app.Logger.LogInformation("MCP_EXTERNAL_PORT is unset. HTTP authentication and rate limiting are disabled.");
 }
 
+// Reject known sizes before MCP deserialization. Kestrel also limits streamed bodies.
+app.Use((HttpContext context, RequestDelegate next) =>
+{
+    if (context.Request.ContentLength is not long length || length <= maxBody) return next(context);
+    context.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
+    return Task.CompletedTask;
+});
 app.MapMcp();
 await app.RunAsync();
 

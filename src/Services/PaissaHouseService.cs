@@ -90,7 +90,7 @@ namespace NetStoneMCP.Services
             }
             catch (Exception ex) when (UpstreamException.ShouldWrap(ex, cancellationToken))
             {
-                _logger?.LogError(ex, "Error fetching house list for world id: {WorldId}", id);
+                _logger?.LogError("Error fetching house list ({ErrorType}).", ex.GetType().Name);
                 throw new UpstreamException("PaissaDB", ex);
             }
         }

@@ -63,7 +63,7 @@ namespace NetStoneMCP.Services
             }
             catch (Exception ex) when (UpstreamException.ShouldWrap(ex, cancellationToken))
             {
-                _logger.LogError(ex, "Error searching item by name: {ItemName}", itemName);
+                _logger.LogError("Error searching item by name ({ErrorType}).", ex.GetType().Name);
                 throw new UpstreamException("XIVAPI", ex);
             }
         }
@@ -124,7 +124,7 @@ namespace NetStoneMCP.Services
             }
             catch (Exception ex) when (UpstreamException.ShouldWrap(ex, cancellationToken))
             {
-                _logger.LogError(ex, "Error searching recipes for item id: {ItemId}", itemId);
+                _logger.LogError("Error searching recipes ({ErrorType}).", ex.GetType().Name);
                 throw new UpstreamException("XIVAPI", ex);
             }
         }
@@ -213,7 +213,7 @@ namespace NetStoneMCP.Services
             }
             catch (Exception ex) when (UpstreamException.ShouldWrap(ex, ct))
             {
-                _logger.LogError(ex, "Error loading Traditional Chinese item names");
+                _logger.LogError("Error loading Traditional Chinese item names ({ErrorType}).", ex.GetType().Name);
                 throw new UpstreamException("Teamcraft", ex);
             }
         }
@@ -237,7 +237,7 @@ namespace NetStoneMCP.Services
             }
             catch (Exception ex) when (UpstreamException.ShouldWrap(ex, ct))
             {
-                _logger.LogError(ex, "Error resolving {Count} item names", names.Count);
+                _logger.LogError("Error resolving {Count} item names ({ErrorType}).", names.Count, ex.GetType().Name);
                 throw new UpstreamException("XIVAPI", ex);
             }
         }
