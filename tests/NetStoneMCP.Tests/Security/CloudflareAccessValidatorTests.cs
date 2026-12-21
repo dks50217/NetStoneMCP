@@ -27,12 +27,13 @@ public class CloudflareAccessValidatorTests
         })
     });
 
-    private static string Token(RsaSecurityKey key, string issuer = Team, string audience = Aud, DateTime? expires = null) =>
+    private static string Token(RsaSecurityKey key, string issuer = Team, string audience = Aud, DateTime? expires = null,
+        Claim[]? identity = null) =>
         new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
         {
             Issuer = issuer,
             Audience = audience,
-            Subject = new ClaimsIdentity([new Claim("email", "alice@example.com"), new Claim("sub", "user-1")]),
+            Subject = new ClaimsIdentity(identity ?? [new Claim("email", "alice@example.com"), new Claim("sub", "user-1")]),
             NotBefore = DateTime.UtcNow.AddMinutes(-10),
             Expires = expires ?? DateTime.UtcNow.AddMinutes(5),
             IssuedAt = DateTime.UtcNow.AddMinutes(-10),
@@ -49,6 +50,15 @@ public class CloudflareAccessValidatorTests
         var validator = Validator(() => Jwks(key));
 
         Assert.That(await validator.ValidateAsync(Token(key)), Is.EqualTo("alice@example.com"));
+    }
+
+    [Test]
+    public async Task MissingEmail_RequiresAnIdentifiableSubject()
+    {
+        var key = NewKey("k1");
+        var validator = Validator(() => Jwks(key));
+        Assert.AreEqual("user-1", await validator.ValidateAsync(Token(key, identity: [new Claim("sub", "user-1")])));
+        Assert.IsNull(await validator.ValidateAsync(Token(key, identity: [])));
     }
 
     [Test]

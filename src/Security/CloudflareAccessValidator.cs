@@ -66,7 +66,8 @@ public sealed class CloudflareAccessValidator
 
         var email = result.Claims.TryGetValue("email", out var e) ? e as string : null;
         var subject = result.Claims.TryGetValue("sub", out var s) ? s as string : null;
-        return !string.IsNullOrWhiteSpace(email) ? email : !string.IsNullOrWhiteSpace(subject) ? subject : "cloudflare-access";
+        // Never assign unrelated logins a shared fallback identity.
+        return !string.IsNullOrWhiteSpace(email) ? email : !string.IsNullOrWhiteSpace(subject) ? subject : null;
     }
 
     private async Task<TokenValidationResult> ValidateWithKeysAsync(string token, bool forceRefresh, CancellationToken cancellationToken)

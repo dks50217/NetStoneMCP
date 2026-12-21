@@ -109,6 +109,36 @@ public class ApiKeyStoreTests
     }
 
     [Test]
+    public void InvalidIdentityReload_IsAtomicAndRecoversOnCorrection()
+    {
+        WriteKeys("""[{"name":"alice","key":"a-key"}]""");
+        var store = new ApiKeyStore("owner-key", _file);
+        Assert.AreEqual("alice", store.FindName("a-key"));
+        var stamp = 0;
+        foreach (var invalid in new[]
+        {
+            """{"name":"  ","key":"new"}""",
+            """{"name":" BOB ","key":"new"}""",
+            """{"name":"OWNER","key":"new"}""",
+            """{"name":"Internal","key":"new"}""",
+            """{"name":"Access:alice","key":"new"}""",
+            """{"name":"other","key":"b-key"}""",
+            """{"name":"other","key":"owner-key"}""",
+            "null"
+        })
+        {
+            WriteKeys("""[{"name":"bob","key":"b-key"},""" + invalid + "]", ++stamp);
+            Assert.AreEqual("alice", store.FindName("a-key"));
+            Assert.IsNull(store.FindName("b-key"));
+            Assert.IsNull(store.FindName("new"));
+        }
+
+        WriteKeys("""[{"name":"alice","key":"a-key","enabled":false},{"name":" alice ","key":"new"}]""", ++stamp);
+        Assert.IsNull(store.FindName("a-key"));
+        Assert.AreEqual("alice", store.FindName("new"));
+    }
+
+    [Test]
     public void FindName_MissingFile_OnlyOwnerKeyWorks()
     {
         var store = new ApiKeyStore("owner-key", _file);

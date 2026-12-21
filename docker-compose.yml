@@ -10,6 +10,8 @@ services:
       # Only the API-key protected port is published; 5000 stays inside the container for the Discord bot.
       - "5001:5001"
     environment:
+      - "AllowedHosts=${AllowedHosts:-localhost;127.0.0.1;[::1]}"
+      - "MCP_ALLOWED_ORIGINS=${MCP_ALLOWED_ORIGINS:-}"
       - MCP_EXTERNAL_PORT=5001
       - MCP_API_KEY=${MCP_API_KEY}
       - DOTNET_ENVIRONMENT=Production
