@@ -82,7 +82,7 @@ Transport selection uses command-line arguments first, then environment variable
 | `MCP_MAX_CONCURRENT_TOOLS` | `20` | Maximum active tool calls per server process across all sessions |
 | `MCP_MAX_CONCURRENT_TOOLS_PER_USER` | `5` | Maximum active tool calls per authenticated identity |
 | `MCP_MAX_REQUEST_BODY_BYTES` | `262144` | HTTP request body limit in bytes (256 KiB), including legacy SSE messages |
-| `MCP_LOG_CALLER_NAMES` | `false` | Set to `true` to include API key names and Cloudflare email addresses or subjects in audit logs |
+| `MCP_LOG_CALLER_NAMES` | `false` | Set to `true` to include Cloudflare Access email addresses or subjects in audit logs. API key names are always logged |
 | `MCP_TOOL_TIMEOUT_SECONDS` | `30` | Overall timeout per tool call, in seconds (1–3600). Applies to all transports. |
 | `McpCache__*` | see [docs](./docs/tools.md#tool-cache) | Cache size and per-data lifetimes |
 | `NETSTONE_SSE_URL` | `http://localhost:5000/sse` | SSE endpoint used by the sample clients |

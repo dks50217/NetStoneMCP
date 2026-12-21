@@ -90,11 +90,11 @@ Set `McpCache__MaxEntries` to change the default limit of 4096 entries. A list c
 Filter information-level logs by `NetStoneMCP.McpActivity`. For example, a recipe request with both the ID and recipe cached can produce this entry.
 
 ```text
-MCP tools/call client=muse tool=get_item_recipes outcome=ok elapsedMs=2 httpRequests=0 cacheHits=2 cacheMisses=0 caller=key:82DE44BC0327F1AE
+MCP tools/call client=muse tool=get_item_recipes outcome=ok elapsedMs=2 httpRequests=0 cacheHits=2 cacheMisses=0 caller=alice
 ```
 
 - Tool calls report `ok`, `error`, `busy`, `timeout` or `cancelled`. The HTTP count covers the registered HTTP clients subject to the per-call budget. NetStone and Octokit are excluded.
-- External [caller labels](./remote-access.md#caller-privacy) are pseudonymous by default. Local calls show `caller=internal`. The server suppresses routine SDK request diagnostics and HTTP client URL logging. Service errors record the operation and error type.
+- External [caller labels](./remote-access.md#caller-privacy) show the key name; Access emails are pseudonymous by default. Local calls show `caller=internal`. The server suppresses routine SDK request diagnostics and HTTP client URL logging. Service errors record the operation, error type and HTTP status code.
 - `cacheHits` and `cacheMisses` count lookups, including individual batch entries. Joining an ongoing lookup counts as a miss. Only the initiating call counts the shared HTTP request.
 - The server also records incoming `server/discover`, `tools/list`, `resources/list`, `resources/templates/list`, `resources/read`, `prompts/list` and `prompts/get` requests. An entry indicates an attempt. Clients may skip discovery for capabilities the server does not advertise, so missing entries cannot establish lack of support.
 - Labels such as `muse`, `claude-duet` and `claude` are derived from self-reported client names. A generic Claude name cannot identify Duet. These activity entries omit raw client names, arguments, URIs and results. Other SDK and application log categories have their own settings.

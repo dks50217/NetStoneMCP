@@ -50,7 +50,7 @@ Generate a key with `openssl rand -hex 32`. Access logins need a nonempty email 
 
 ### Caller privacy
 
-Request and tool logs use a pseudonym such as `caller=key:82DE44BC0327F1AE` or `caller=access:90A2AA9B4FA4D351`. These labels are consistent within a process and change on restart. Session ownership and quotas still use the authenticated identity. Set `MCP_LOG_CALLER_NAMES=true` only when operators need the original key names, email addresses or subjects in logs. The API key value is never used as a label.
+Request and tool logs name API key callers by their key name (`caller=alice`). Cloudflare Access logins get a pseudonym such as `caller=access:90A2AA9B4FA4D351`, consistent within a process and changed on restart. Session ownership and quotas still use the authenticated identity. Set `MCP_LOG_CALLER_NAMES=true` only when operators need the original email addresses or subjects in logs. The API key value is never used as a label.
 
 When running in Docker, mount the folder that holds the file (for example `./config:/config:ro`) rather than the file itself: many editors replace the file on save, and a single-file bind mount would keep pointing at the old one.
 

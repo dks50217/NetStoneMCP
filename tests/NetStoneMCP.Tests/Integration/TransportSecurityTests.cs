@@ -98,7 +98,7 @@ public class TransportSecurityTests
         using var started = new SemaphoreSlim(0);
         try
         {
-            File.WriteAllText(file, """[{"name":"alice@example.test","key":"second-secret"},{"name":"bob","key":"third-secret"}]""");
+            File.WriteAllText(file, """[{"name":"alice","key":"second-secret"},{"name":"bob","key":"third-secret"}]""");
             var logs = new TestLogs();
             var common = new Mock<ICommonService>();
             common.Setup(s => s.GetFFXIVTraditionalChineseLockServerStatus(It.IsAny<CancellationToken>()))
@@ -128,9 +128,9 @@ public class TransportSecurityTests
             StringAssert.Contains("Ready", (await Call("third-secret")).ToString());
             var output = string.Join("\n", logs.Entries);
             StringAssert.Contains("outcome=busy", output);
-            StringAssert.Contains("caller=key:", output);
+            StringAssert.Contains("caller=owner", output);
             StringAssert.DoesNotContain("second-secret", output);
-            StringAssert.DoesNotContain("alice@example.test", output);
+            StringAssert.Contains("caller=alice", output);
             StringAssert.DoesNotContain("private-client-name", output);
         }
         finally

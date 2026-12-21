@@ -52,7 +52,7 @@ namespace NetStoneMCP.Services
             }
             catch (Exception ex) when (UpstreamException.ShouldWrap(ex, cancellationToken))
             {
-                _logger?.LogError("Failed to get current maintenance ({ErrorType}).", ex.GetType().Name);
+                _logger?.LogError("Failed to get current maintenance ({ErrorType}).", UpstreamException.Describe(ex));
                 throw new UpstreamException("Lodestone News", ex);
             }
         }
@@ -78,7 +78,7 @@ namespace NetStoneMCP.Services
             }
             catch (Exception ex) when (UpstreamException.ShouldWrap(ex, cancellationToken))
             {
-                _logger?.LogError("Failed to get topics ({ErrorType}).", ex.GetType().Name);
+                _logger?.LogError("Failed to get topics ({ErrorType}).", UpstreamException.Describe(ex));
                 throw new UpstreamException("Lodestone News", ex);
             }
         }
@@ -99,7 +99,7 @@ namespace NetStoneMCP.Services
             catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound) { return null; }
             catch (Exception ex) when (UpstreamException.ShouldWrap(ex, cancellationToken))
             {
-                _logger?.LogError("Failed to get post ({ErrorType}).", ex.GetType().Name);
+                _logger?.LogError("Failed to get post ({ErrorType}).", UpstreamException.Describe(ex));
                 throw new UpstreamException("Lodestone News", ex);
             }
         }

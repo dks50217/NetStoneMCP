@@ -55,6 +55,7 @@ public class CloudflareAccessValidatorTests
         Assert.AreNotEqual(label, labels.Format("access:bob@example.com"));
         Assert.AreNotEqual(label, new CallerLabels().Format(alice));
         Assert.AreEqual(alice, new CallerLabels(true).Format(alice));
+        Assert.AreEqual("alice", labels.Format("alice"), "key names are operator-chosen and logged as-is");
     }
 
     [Test]

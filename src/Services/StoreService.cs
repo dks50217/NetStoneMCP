@@ -62,7 +62,7 @@ namespace NetStoneMCP.Services
             }
             catch (Exception ex) when (UpstreamException.ShouldWrap(ex, cancellationToken))
             {
-                _logger.LogError("Exception occurred in GetStoreCategories ({ErrorType}).", ex.GetType().Name);
+                _logger.LogError("Exception occurred in GetStoreCategories ({ErrorType}).", UpstreamException.Describe(ex));
                 throw new UpstreamException("FFXIV Online Store", ex);
             }
         }
@@ -106,7 +106,7 @@ namespace NetStoneMCP.Services
             }
             catch (Exception ex) when (UpstreamException.ShouldWrap(ex, cancellationToken))
             {
-                _logger.LogError("Failed to fetch store products ({ErrorType}).", ex.GetType().Name);
+                _logger.LogError("Failed to fetch store products ({ErrorType}).", UpstreamException.Describe(ex));
                 throw new UpstreamException("FFXIV Online Store", ex);
             }
         }

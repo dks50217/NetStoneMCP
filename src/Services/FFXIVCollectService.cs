@@ -55,7 +55,7 @@ namespace NetStoneMCP.Services
             }
             catch (Exception ex) when (UpstreamException.ShouldWrap(ex, cancellationToken))
             {
-                _logger.LogError("Failed to search FFXIV Collect endpoint ({ErrorType}).", ex.GetType().Name);
+                _logger.LogError("Failed to search FFXIV Collect endpoint ({ErrorType}).", UpstreamException.Describe(ex));
                 throw new UpstreamException("FFXIV Collect", ex);
             }
         }

@@ -115,7 +115,7 @@ public sealed class CloudflareAccessValidator
             {
                 Volatile.Write(ref _nextFetchAttemptTicks, (_time.GetUtcNow() + RetryAfterFailedFetch).UtcTicks);
                 _logger?.LogError("Could not fetch Cloudflare Access signing keys ({ErrorType}). Retrying in {Seconds}s.",
-                    ex.GetType().Name, RetryAfterFailedFetch.TotalSeconds);
+                    NetStoneMCP.Services.UpstreamException.Describe(ex), RetryAfterFailedFetch.TotalSeconds);
             }
         }
         finally
