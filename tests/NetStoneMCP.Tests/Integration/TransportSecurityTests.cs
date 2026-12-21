@@ -1,10 +1,14 @@
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Moq;
+using NetStoneMCP.Services;
 using NUnit.Framework;
 
 namespace NetStoneMCP.Tests.Integration;
@@ -84,6 +88,145 @@ public class TransportSecurityTests
             StringAssert.Contains("get_player_info", await original.Content.ReadAsStringAsync());
         }
         finally { File.Delete(file); }
+    }
+
+    [Test]
+    public async Task ConcurrentTools_EnforceCallerAndGlobalLimitsAndReleaseSlots()
+    {
+        var file = Path.GetTempFileName();
+        var release = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var started = new SemaphoreSlim(0);
+        try
+        {
+            File.WriteAllText(file, """[{"name":"alice","key":"second-secret"},{"name":"bob","key":"third-secret"}]""");
+            var logs = new TestLogs();
+            var common = new Mock<ICommonService>();
+            common.Setup(s => s.GetFFXIVTraditionalChineseLockServerStatus(It.IsAny<CancellationToken>()))
+                .Returns((CancellationToken ct) => { started.Release(); return release.Task.WaitAsync(ct); });
+            using var server = Create(file: file);
+            using var configured = server.WithWebHostBuilder(b => b
+                .UseSetting("MCP_MAX_CONCURRENT_TOOLS", "2")
+                .UseSetting("MCP_MAX_CONCURRENT_TOOLS_PER_USER", "1")
+                .ConfigureTestServices(s => s.AddSingleton(common.Object).AddSingleton<ILoggerProvider>(logs)));
+            using var client = configured.CreateClient();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            Task<JsonElement> Call(string key) =>
+                client.CallToolAsync("get_ffxiv_cht_lock_server", new { }, key, timeout.Token);
+            var first = Call("test-owner");
+            await started.WaitAsync(timeout.Token);
+            var sameUser = await Call("test-owner");
+            Assert.IsTrue(sameUser.GetProperty("isError").GetBoolean());
+            StringAssert.Contains("Retry", sameUser.GetProperty("content")[0].GetProperty("text").GetString());
+            var second = Call("second-secret");
+            await started.WaitAsync(timeout.Token);
+            Assert.IsTrue((await Call("third-secret")).GetProperty("isError").GetBoolean());
+            Assert.AreEqual(2, common.Invocations.Count);
+
+            release.SetResult("Ready");
+            await Task.WhenAll(first, second);
+            StringAssert.Contains("Ready", (await Call("test-owner")).ToString());
+            StringAssert.Contains("Ready", (await Call("third-secret")).ToString());
+            var output = string.Join("\n", logs.Entries);
+            StringAssert.Contains("outcome=busy", output);
+            StringAssert.Contains("caller=owner", output);
+            StringAssert.DoesNotContain("second-secret", output);
+            StringAssert.Contains("caller=alice", output);
+            StringAssert.DoesNotContain("private-client-name", output);
+        }
+        finally
+        {
+            release.TrySetCanceled();
+            File.Delete(file);
+        }
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task CancellationOrTimeoutReturnsTheSlotToTheCaller(bool cancel)
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var common = new Mock<ICommonService>();
+        common.Setup(s => s.GetFFXIVTraditionalChineseLockServerStatus(It.IsAny<CancellationToken>()))
+            .Returns(async (CancellationToken ct) =>
+            {
+                if (!started.TrySetResult()) return "Ready";
+                try { await Task.Delay(Timeout.Infinite, ct); }
+                finally { stopped.TrySetResult(); }
+                return null;
+            });
+        using var server = Create();
+        using var configured = server.WithWebHostBuilder(b => b
+            .UseSetting("MCP_TOOL_TIMEOUT_SECONDS", cancel ? "10" : "1")
+            .UseSetting("MCP_MAX_CONCURRENT_TOOLS", "1")
+            .ConfigureTestServices(s => s.AddSingleton(common.Object)));
+        using var client = configured.CreateClient();
+        const string tool = "get_ffxiv_cht_lock_server";
+        using var abort = new CancellationTokenSource();
+        var call = client.CallToolAsync(tool, new { }, "test-owner", abort.Token);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        if (cancel)
+        {
+            abort.Cancel();
+            Assert.CatchAsync<OperationCanceledException>(() => call);
+        }
+        else StringAssert.Contains("timed out", (await call).ToString());
+        await stopped.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        // The HTTP client can finish cancellation just before the server unwinds its filter.
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while (true)
+        {
+            var result = await client.CallToolAsync(tool, new { }, "test-owner", timeout.Token);
+            if (!result.ToString().Contains("Too many tools"))
+            {
+                StringAssert.Contains("Ready", result.ToString());
+                break;
+            }
+            await Task.Delay(50, timeout.Token);
+        }
+    }
+
+    [Test]
+    public async Task CallerNameLogging_IsExplicitAndDoesNotIncludeKeyValues()
+    {
+        var logs = new TestLogs();
+        using var server = Create();
+        using var configured = server.WithWebHostBuilder(b => b
+            .UseSetting("MCP_LOG_CALLER_NAMES", "true")
+            .ConfigureTestServices(s => s.AddSingleton<ILoggerProvider>(logs)));
+        using var client = configured.CreateClient();
+        await client.CallToolAsync("get_item_recipes", new { id = -42 }, "test-owner");
+        var output = string.Join("\n", logs.Entries);
+        StringAssert.Contains("caller=owner", output);
+        StringAssert.DoesNotContain("test-owner", output);
+        StringAssert.DoesNotContain("private-client-name", output);
+    }
+
+    [Test]
+    public async Task BodyLimitAndRateLimitReturnDistinctResponses()
+    {
+        using var server = Create();
+        using var configured = server.WithWebHostBuilder(b => b
+            .UseSetting("MCP_MAX_REQUEST_BODY_BYTES", Encoding.UTF8.GetByteCount(Initialize).ToString())
+            .UseSetting("MCP_RATE_LIMIT_PER_MINUTE", "2"));
+        using var client = configured.CreateClient();
+        using var large = await client.SendAsync(Post(Initialize + " "));
+        Assert.AreEqual(HttpStatusCode.RequestEntityTooLarge, large.StatusCode);
+        using var boundary = await client.SendAsync(Post(Initialize));
+        Assert.AreEqual(HttpStatusCode.OK, boundary.StatusCode);
+        using var limited = await client.SendAsync(Post(Initialize));
+        Assert.AreEqual(HttpStatusCode.TooManyRequests, limited.StatusCode);
+        Assert.Greater(limited.Headers.RetryAfter!.Delta!.Value.TotalSeconds, 0);
+    }
+
+    [TestCase("MCP_MAX_CONCURRENT_TOOLS", "0")]
+    [TestCase("MCP_MAX_CONCURRENT_TOOLS_PER_USER", "-1")]
+    [TestCase("MCP_MAX_REQUEST_BODY_BYTES", "invalid")]
+    public void InvalidResourceLimitsFailAtStartup(string name, string value)
+    {
+        using var server = Create();
+        using var configured = server.WithWebHostBuilder(b => b.UseSetting(name, value));
+        StringAssert.Contains(name, Assert.Catch<InvalidOperationException>(() => configured.CreateClient())!.Message);
     }
 
     [TestCase(null, HttpStatusCode.OK)]

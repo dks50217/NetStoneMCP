@@ -67,7 +67,7 @@ namespace NetStoneMCP.Services
             catch (NotFoundException) { return null; }
             catch (Exception ex) when (UpstreamException.ShouldWrap(ex, cancellationToken))
             {
-                _logger?.LogError(ex, "Failed to fetch latest GitHub release for {Owner}/{Repo}", targetUsername, targetRepositoryName);
+                _logger?.LogError("Failed to fetch latest GitHub release ({ErrorType}).", UpstreamException.Describe(ex));
                 throw new UpstreamException("GitHub", ex);
             }
         }

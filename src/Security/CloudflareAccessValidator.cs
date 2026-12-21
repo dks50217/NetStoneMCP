@@ -60,7 +60,7 @@ public sealed class CloudflareAccessValidator
 
         if (!result.IsValid)
         {
-            _logger?.LogWarning("Rejected Cloudflare Access token: {Reason}", result.Exception?.Message);
+            _logger?.LogWarning("Rejected Cloudflare Access token ({ErrorType}).", result.Exception?.GetType().Name);
             return null;
         }
 
@@ -114,8 +114,8 @@ public sealed class CloudflareAccessValidator
             if (!cancellationToken.IsCancellationRequested)
             {
                 Volatile.Write(ref _nextFetchAttemptTicks, (_time.GetUtcNow() + RetryAfterFailedFetch).UtcTicks);
-                _logger?.LogError(ex, "Could not fetch Cloudflare Access signing keys from {TeamDomain}; retrying in {Seconds}s.",
-                    _teamDomain, RetryAfterFailedFetch.TotalSeconds);
+                _logger?.LogError("Could not fetch Cloudflare Access signing keys ({ErrorType}). Retrying in {Seconds}s.",
+                    NetStoneMCP.Services.UpstreamException.Describe(ex), RetryAfterFailedFetch.TotalSeconds);
             }
         }
         finally

@@ -49,8 +49,12 @@ public sealed class ApiKeyStore
     private long _retryAtTicks; // 0 when the last read succeeded
     private FileKey[] _fileKeys = [];
 
-    public ApiKeyStore(string? ownerKey, string? filePath, ILogger? logger = null, TimeProvider? timeProvider = null)
+    internal CallerLabels Labels { get; }
+
+    public ApiKeyStore(string? ownerKey, string? filePath, ILogger? logger = null, TimeProvider? timeProvider = null,
+        CallerLabels? labels = null)
     {
+        Labels = labels ?? CallerLabels.Masked;
         _ownerKey = string.IsNullOrEmpty(ownerKey) ? null : (OwnerName, Encoding.UTF8.GetBytes(ownerKey));
         _filePath = string.IsNullOrWhiteSpace(filePath) ? null : filePath;
         _logger = logger;
@@ -78,7 +82,7 @@ public sealed class ApiKeyStore
                 if (entry.Expires is { } expires && now >= expires)
                 {
                     // ponytail: logs on every rejected request; dedupe per key if a stale client floods the log.
-                    _logger?.LogWarning("Rejected API key {KeyName}: expired at {Expires:o}.", entry.Name, expires);
+                    _logger?.LogWarning("Rejected API key {KeyName}: expired at {Expires:o}.", Labels.Format(entry.Name), expires);
                     return null;
                 }
                 return entry.Name;
@@ -144,7 +148,7 @@ public sealed class ApiKeyStore
     {
         if (state == FileState.Missing)
         {
-            _logger?.LogWarning("API key file {Path} not found; only MCP_API_KEY is accepted.", _filePath);
+            _logger?.LogWarning("API key file missing. Only MCP_API_KEY is accepted for key authentication.");
             keys = [];
             return true;
         }
@@ -175,7 +179,7 @@ public sealed class ApiKeyStore
                 enabled.Add(new FileKey(name, bytes, entry.Expires));
             }
             keys = enabled.ToArray();
-            _logger?.LogInformation("Loaded {Count} enabled API key(s) from {Path}.", keys.Length, _filePath);
+            _logger?.LogInformation("Loaded {Count} enabled API key(s).", keys.Length);
             return true;
         }
         catch (Exception ex) when (ex is JsonException or IOException)
@@ -183,7 +187,7 @@ public sealed class ApiKeyStore
             // Keep the previous keys so a half-saved or mistyped file doesn't lock everyone out.
             if (logFailure)
             {
-                _logger?.LogError(ex, "Could not read API key file {Path}; keeping the previously loaded keys.", _filePath);
+                _logger?.LogError("Could not read API key file ({ErrorType}). Keeping the previously loaded keys.", ex.GetType().Name);
             }
             keys = [];
             return false;

@@ -58,7 +58,7 @@ namespace NetStoneMCP.Services
             catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound) { return null; }
             catch (Exception ex) when (UpstreamException.ShouldWrap(ex, cancellationToken))
             {
-                _logger.LogError(ex, "Error fetching Universalis market for {Scope}/{ItemId}", scope, itemId);
+                _logger.LogError("Error fetching Universalis market ({ErrorType}).", UpstreamException.Describe(ex));
                 throw new UpstreamException("Universalis", ex);
             }
         }
@@ -89,7 +89,7 @@ namespace NetStoneMCP.Services
             }
             catch (Exception ex) when (UpstreamException.ShouldWrap(ex, ct))
             {
-                _logger.LogError(ex, "Error fetching Universalis batch market for {Scope} ({Count} items)", scope, chunk.Count);
+                _logger.LogError("Error fetching Universalis batch market ({ErrorType}).", UpstreamException.Describe(ex));
                 throw new UpstreamException("Universalis", ex);
             }
         }
@@ -124,7 +124,7 @@ namespace NetStoneMCP.Services
             }
             catch (Exception ex) when (UpstreamException.ShouldWrap(ex, cancellationToken))
             {
-                _logger.LogError(ex, "Error fetching Universalis aggregated prices for {World}", homeWorld);
+                _logger.LogError("Error fetching Universalis aggregated prices ({ErrorType}).", UpstreamException.Describe(ex));
                 throw new UpstreamException("Universalis", ex);
             }
         }
@@ -215,7 +215,7 @@ namespace NetStoneMCP.Services
             }
             catch (Exception ex) when (UpstreamException.ShouldWrap(ex, cancellationToken))
             {
-                _logger.LogError(ex, "Error fetching Universalis data center list");
+                _logger.LogError("Error fetching Universalis data center list ({ErrorType}).", UpstreamException.Describe(ex));
                 throw new UpstreamException("Universalis", ex);
             }
         }
@@ -234,7 +234,7 @@ namespace NetStoneMCP.Services
             }
             catch (Exception ex) when (UpstreamException.ShouldWrap(ex, cancellationToken))
             {
-                _logger.LogError(ex, "Error fetching Universalis world list");
+                _logger.LogError("Error fetching Universalis world list ({ErrorType}).", UpstreamException.Describe(ex));
                 throw new UpstreamException("Universalis", ex);
             }
         }

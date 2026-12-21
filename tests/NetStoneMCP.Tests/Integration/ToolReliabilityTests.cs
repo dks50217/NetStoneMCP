@@ -6,7 +6,8 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
+using NetStoneMCP.Services;
 using NUnit.Framework;
 
 namespace NetStoneMCP.Tests.Integration;
@@ -16,19 +17,7 @@ public class ToolReliabilityTests
     private WebApplicationFactory<Program> _factory = null!;
     private HttpClient _client = null!;
     private int _requests;
-    private readonly ActivityLogs _activity = new();
-
-    private sealed class ActivityLogs : ILoggerProvider, ILogger
-    {
-        public readonly System.Collections.Concurrent.ConcurrentQueue<string> Entries = new();
-        public ILogger CreateLogger(string categoryName) =>
-            categoryName == "NetStoneMCP.McpActivity" ? this : NullLogger.Instance;
-        public void Dispose() { }
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel logLevel) => true;
-        public void Log<TState>(LogLevel level, EventId id, TState state, Exception? error, Func<TState, Exception?, string> format)
-            => Entries.Enqueue(format(state, error));
-    }
+    private readonly TestLogs _activity = new();
 
     [OneTimeSetUp]
     public void Start()
@@ -37,7 +26,7 @@ public class ToolReliabilityTests
             .UseSetting("TransportType", "Http")
             .UseSetting("MCP_TOOL_TIMEOUT_SECONDS", "1")
             .UseSetting("McpCache:MarketSeconds", "0")
-            .ConfigureTestServices(s => s.AddSingleton<ILoggerProvider>(_activity).ConfigureHttpClientDefaults(client =>
+            .ConfigureTestServices(s => s.AddSingleton<ILoggerProvider>(_activity).AddSingleton(Mock.Of<INetStoneService>()).ConfigureHttpClientDefaults(client =>
                 client.ConfigurePrimaryHttpMessageHandler(() => new TestApi(() => Interlocked.Increment(ref _requests))))));
         _client = _factory.CreateClient();
         _client.Timeout = TimeSpan.FromSeconds(8);
@@ -112,35 +101,7 @@ public class ToolReliabilityTests
         }
     }
 
-    private async Task<JsonElement> Call(string name, object arguments)
-    {
-        var payload = new
-        {
-            jsonrpc = "2.0", id = 1, method = "tools/call",
-            @params = new
-            {
-                name, arguments,
-                _meta = new Dictionary<string, object>
-                {
-                    ["io.modelcontextprotocol/protocolVersion"] = "2026-07-28",
-                    ["io.modelcontextprotocol/clientInfo"] = new { name = "Meta Muse private-client-name", version = "1" },
-                    ["io.modelcontextprotocol/clientCapabilities"] = new { }
-                }
-            }
-        };
-        using var request = new HttpRequestMessage(HttpMethod.Post, "/") { Content = JsonContent.Create(payload) };
-        request.Headers.Accept.ParseAdd("application/json, text/event-stream");
-        request.Headers.Add("Mcp-Method", "tools/call");
-        request.Headers.Add("Mcp-Name", name);
-        request.Headers.Add("MCP-Protocol-Version", "2026-07-28");
-        using var response = await _client.SendAsync(request);
-        var body = await response.Content.ReadAsStringAsync();
-        Assert.IsTrue(response.IsSuccessStatusCode, body);
-        var data = body.Split('\n').FirstOrDefault(line => line.StartsWith("data: {"))?[6..] ?? body;
-        using var doc = JsonDocument.Parse(data);
-        Assert.IsTrue(doc.RootElement.TryGetProperty("result", out var result), data);
-        return result.Clone();
-    }
+    private Task<JsonElement> Call(string name, object arguments) => _client.CallToolAsync(name, arguments);
 
     private static void AssertToolError(JsonElement result, string expected)
     {
@@ -176,6 +137,28 @@ public class ToolReliabilityTests
     }
 
     [Test]
+    public async Task LongStringsAreRejectedBeforeUpstreamWork()
+    {
+        var before = _requests;
+        AssertToolError(await Call("get_player_info", new { characterId = new string('1', 21) }), "20 characters");
+        AssertToolError(await Call("get_player_class_job", new { name = new string('a', 65) }), "64 characters");
+        AssertToolError(await Call("get_fc_members", new { name = new string('b', 129), world = "Home" }), "128 characters");
+        AssertToolError(await Call("get_house_information", new { world = new string('x', 65) }), "64 characters");
+        AssertToolError(await Call("get_item_by_name", new { name = new string('藥', 257) }), "256 characters");
+        AssertToolError(await Call("get_market_arbitrage", new { homeWorld = "Home", items = new[] { "Potion", new string('x', 257) } }), "256 characters");
+        Assert.AreEqual(before, _requests);
+    }
+
+    [Test]
+    public async Task SearchLimitCountsUnicodeCodePoints()
+    {
+        var name = string.Concat(Enumerable.Repeat("𠀀", 256));
+        var result = await Call("get_ffxiv_achievement", new { name });
+        Assert.IsTrue(result.TryGetProperty("structuredContent", out _), result.ToString());
+        AssertToolError(await Call("get_ffxiv_achievement", new { name = name + "x" }), "256 characters");
+    }
+
+    [Test]
     public async Task ArbitrageRejectsOversizedBatchBeforeResolvingNames()
     {
         var before = _requests;
@@ -205,7 +188,11 @@ public class ToolReliabilityTests
         await Call("get_item_by_name", new { name = "sensitive-search-term" });
         await Call("get_item_by_name", new { name = "sensitive-search-term" });
         await Call("get_item_recipes", new { id = -42 });
+        await Call("get_market_price", new { worldOrDataCenter = "private-market-scope", item = "101" });
         var logs = string.Join("\n", _activity.Entries);
+        StringAssert.Contains("HttpRequestException", logs);
+        StringAssert.DoesNotContain("private-market-scope", logs);
+        StringAssert.DoesNotContain("private upstream details", logs);
         StringAssert.Contains("tools/call client=muse tool=get_item_by_name outcome=ok", logs);
         StringAssert.Contains("httpRequests=1 cacheHits=0 cacheMisses=1", logs);
         StringAssert.Contains("httpRequests=0 cacheHits=1 cacheMisses=0", logs);

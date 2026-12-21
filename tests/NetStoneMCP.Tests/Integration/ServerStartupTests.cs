@@ -374,6 +374,11 @@ namespace NetStoneMCP.Tests.Integration
             Assert.IsFalse(tools["get_item_recipes"].GetProperty("inputSchema").TryGetProperty("required", out var recipeRequired)
                 && recipeRequired.GetArrayLength() > 0);
             var items = Parameter("get_market_arbitrage", "items");
+            Assert.AreEqual(256, items.GetProperty("items").GetProperty("maxLength").GetInt32());
+            Assert.AreEqual(256, Parameter("get_item_by_name", "name").GetProperty("maxLength").GetInt32());
+            Assert.AreEqual(128, Parameter("get_fc_members", "name").GetProperty("maxLength").GetInt32());
+            Assert.AreEqual(64, Parameter("get_house_information", "world").GetProperty("maxLength").GetInt32());
+            Assert.AreEqual(20, Parameter("get_player_info", "characterId").GetProperty("maxLength").GetInt32());
             Assert.AreEqual(1, items.GetProperty("minItems").GetInt32());
             Assert.AreEqual(100, items.GetProperty("maxItems").GetInt32());
             AssertRange(Parameter("get_market_arbitrage", "top"), 200);

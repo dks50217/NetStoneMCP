@@ -28,7 +28,13 @@ internal static class ToolCallPolicy
         else Interlocked.Increment(ref budget.CacheMisses);
     }
 
-    public static McpRequestFilter<CallToolRequestParams, CallToolResult> WithTimeout(TimeSpan timeout) =>
+    private static CallToolResult Error(string text) => new()
+    {
+        IsError = true,
+        Content = [new TextContentBlock { Text = text }]
+    };
+
+    public static McpRequestFilter<CallToolRequestParams, CallToolResult> Apply(TimeSpan timeout, ToolConcurrency concurrency) =>
         next => async (context, cancellationToken) =>
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -38,6 +44,14 @@ internal static class ToolCallPolicy
             var outcome = "error";
             try
             {
+                cancellationToken.ThrowIfCancellationRequested();
+                using var lease = concurrency.TryAcquire(context.User);
+                if (lease == null)
+                {
+                    outcome = "busy";
+                    return Error("Too many tools are running. Retry in 2 seconds with fewer parallel calls.");
+                }
+                if (ToolInputLimits.Validate(context) is string error) return Error(error);
                 var result = await next(context, deadline.Token);
                 deadline.Token.ThrowIfCancellationRequested();
                 outcome = result.IsError == true ? "error" : "ok";
@@ -46,11 +60,7 @@ internal static class ToolCallPolicy
             catch (OperationCanceledException) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
             {
                 outcome = "timeout";
-                return new CallToolResult
-                {
-                    IsError = true,
-                    Content = [new TextContentBlock { Text = "Tool timed out. Retry later or request fewer items." }]
-                };
+                return Error("Tool timed out. Retry later or request fewer items.");
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {

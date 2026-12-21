@@ -32,7 +32,7 @@ Expose only the protected port. When `MCP_EXTERNAL_PORT` is configured, other po
 
 Clients send `Authorization: Bearer <key>` or `X-API-Key: <key>`.
 
-- `MCP_API_KEY`: a single key, logged as `owner`.
+- `MCP_API_KEY` identifies the owner of a single key.
 - `MCP_API_KEYS_FILE`: a JSON file with one key per person. Changes apply without a restart; set `"enabled": false` to revoke a key, or give it an `"expires"` time after which it stops working. Comments and trailing commas are allowed. If the file can't be parsed, the previously loaded keys stay in effect and the file is read again a couple of seconds later, so a save caught half-way doesn't stick.
 
 ```json
@@ -46,7 +46,11 @@ Enabled entries require unique, nonempty names. Names are trimmed and compared c
 
 An invalid entry rejects the whole update. **Previously loaded keys remain active until a valid update is loaded** or the file is removed. On the first load an invalid file supplies no keys. To change the file atomically, write a new file next to it and rename it over the old one.
 
-Generate a key with `openssl rand -hex 32`. Requests and tool calls are logged with the key's name (`caller=alice`, or `caller=access:<email>` for Cloudflare Access logins), never the key itself. Access logins need a nonempty email or subject. An MCP session belongs to the caller identity that opened it.
+Generate a key with `openssl rand -hex 32`. Access logins need a nonempty email or subject. An MCP session belongs to the caller identity that opened it.
+
+### Caller privacy
+
+Request and tool logs name API key callers by their key name (`caller=alice`). Cloudflare Access logins get a pseudonym such as `caller=access:90A2AA9B4FA4D351`, consistent within a process and changed on restart. Session ownership and quotas still use the authenticated identity. Set `MCP_LOG_CALLER_NAMES=true` only when operators need the original email addresses or subjects in logs. The API key value is never used as a label.
 
 When running in Docker, mount the folder that holds the file (for example `./config:/config:ro`) rather than the file itself: many editors replace the file on save, and a single-file bind mount would keep pointing at the old one.
 
@@ -58,15 +62,19 @@ For clients that support OAuth (such as Claude and Meta Muse), users can log in 
 2. In the application's **Advanced settings**, turn on **Managed OAuth** and add your client's redirect URIs (for Claude: `https://claude.ai/api/mcp/auth_callback` and `https://claude.com/api/mcp/auth_callback`; for Meta Muse: `https://agent.meta.ai/api/hatch/oauth/callback`).
 3. Set `MCP_CF_ACCESS_TEAM_DOMAIN` (e.g. `https://<team>.cloudflareaccess.com`) and `MCP_CF_ACCESS_AUD` (the application's **Application Audience (AUD) Tag**).
 
-The server validates the `Cf-Access-Jwt-Assertion` header (signature, issuer, audience, expiry, with one minute of clock skew) using the team's published signing keys, so it doesn't rely on Cloudflare being in front: a request that skips Access is rejected. Signing keys are cached for an hour and fetched again once when a token names an unknown key. If Cloudflare can't be reached, the cached keys stay in use and the next fetch waits 30 seconds, so requests aren't held up by repeated timeouts. Logged-in users are rate limited and logged as `access:<email>`.
+The server validates the `Cf-Access-Jwt-Assertion` header (signature, issuer, audience, expiry, with one minute of clock skew) using the team's published signing keys, so it doesn't rely on Cloudflare being in front: a request that skips Access is rejected. Signing keys are cached for an hour and fetched again once when a token names an unknown key. If Cloudflare can't be reached, the cached keys stay in use and the next fetch waits 30 seconds, so requests aren't held up by repeated timeouts. Logged-in users have individual rate limits and pseudonymous caller labels by default.
 
 Use a separate hostname for Access, and keep the API-key hostname for clients that can't do OAuth.
 
-## Rate limiting
+## Resource limits
 
-Each key or logged-in user gets `MCP_RATE_LIMIT_PER_MINUTE` requests per minute (default 60); over the limit returns 429. Internal ports aren't limited.
+Each external caller gets `MCP_RATE_LIMIT_PER_MINUTE` HTTP requests per minute (default 60). Wait for the number of seconds in `Retry-After` after an HTTP 429. Internal listeners skip this rate limit.
 
-Each tool call is also limited by a timeout (`MCP_TOOL_TIMEOUT_SECONDS`, default 30 seconds) and to 40 upstream HTTP requests.
+All listeners enforce `MCP_MAX_REQUEST_BODY_BYTES` (default 262144 bytes). Reduce the payload after HTTP 413. Kestrel and reverse proxies may enforce smaller limits.
+
+The server accepts up to `MCP_MAX_CONCURRENT_TOOLS` active tool calls (default 20), with up to `MCP_MAX_CONCURRENT_TOOLS_PER_USER` per authenticated caller (default 5). Internal and Stdio calls use the global limit. Open SSE streams and tool discovery do not consume tool slots. Excess calls receive a tool error immediately. Wait two seconds and reduce parallel calls before retrying. Configure positive integers for both concurrency limits and the body size, then restart.
+
+Each tool call has a timeout (`MCP_TOOL_TIMEOUT_SECONDS`, default 30 seconds) and a budget of 40 requests through registered HTTP clients. See [tool limits](./tools.md#tool-errors-and-partial-results) for library exceptions.
 
 ## What this protects, and what it doesn't
 

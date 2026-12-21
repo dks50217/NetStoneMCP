@@ -70,7 +70,7 @@ public sealed class ExternalApiKeyMiddleware
         context.Items[KeyNameItem] = keyName;
         context.User = new ClaimsPrincipal(new ClaimsIdentity(
             [new Claim(ClaimTypes.NameIdentifier, keyName), new Claim(ClaimTypes.Name, keyName)], AuthenticationType));
-        _logger.LogInformation("External MCP request by key {KeyName}: {Method} {Path}", keyName, context.Request.Method, context.Request.Path);
+        _logger.LogInformation("External MCP request caller={Caller}", _keys.Labels.Format(keyName));
         await _next(context);
     }
 

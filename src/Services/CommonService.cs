@@ -63,7 +63,7 @@ namespace NetStoneMCP.Services
             }
             catch (Exception ex) when (UpstreamException.ShouldWrap(ex, cancellationToken))
             {
-                _logger.LogError(ex, "Error grouping datacenters from worlds list");
+                _logger.LogError("Error grouping datacenters ({ErrorType}).", UpstreamException.Describe(ex));
                 throw new UpstreamException("PaissaDB", ex);
             }
         }
@@ -88,7 +88,7 @@ namespace NetStoneMCP.Services
             }
             catch (Exception ex) when (UpstreamException.ShouldWrap(ex, cancellationToken))
             {
-                _logger.LogError(ex, "Error fetching worlds from {Endpoint}", _endPoint);
+                _logger.LogError("Error fetching worlds ({ErrorType}).", UpstreamException.Describe(ex));
                 throw new UpstreamException("PaissaDB", ex);
             }
         }
@@ -142,7 +142,7 @@ namespace NetStoneMCP.Services
             }
             catch (Exception ex) when (UpstreamException.ShouldWrap(ex, cancellationToken))
             {
-                _logger.LogError(ex, "Error fetching FFXIV Traditional Chinese lock server status");
+                _logger.LogError("Error fetching FFXIV Traditional Chinese lock server status ({ErrorType}).", UpstreamException.Describe(ex));
                 throw new UpstreamException("FFXIV Traditional Chinese website", ex);
             }
         }

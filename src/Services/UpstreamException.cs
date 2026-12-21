@@ -14,6 +14,14 @@ public sealed class UpstreamException : McpException
         RateLimited = IsRateLimit(cause);
     }
 
+    // For logs: the error type plus the HTTP status when there is one, never the message (it can hold URLs or arguments).
+    public static string Describe(Exception error) => error switch
+    {
+        HttpRequestException { StatusCode: { } code } => $"{error.GetType().Name} {(int)code}",
+        Octokit.ApiException { StatusCode: var code } => $"{error.GetType().Name} {(int)code}",
+        _ => error.GetType().Name
+    };
+
     // Let the MCP pipeline handle caller cancellation and errors already safe for the client.
     internal static bool ShouldWrap(Exception error, CancellationToken ct) =>
         error is not McpException && !ct.IsCancellationRequested;
